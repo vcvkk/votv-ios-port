@@ -1,0 +1,233 @@
+# iOS test builds for the VotV port (skeleton).
+#
+# WHAT THIS DOES TODAY
+#   checks    (every push / PR, ubuntu): BYOA guard + descriptor/plist/ini checks. This one really passes.
+#   ios-build (manual "Run workflow" only, macOS): compiles the iOS target with UE 4.27, and optionally
+#             cooks/stages/packages an .ipa. It needs things that are NOT in this repo (see below), so with
+#             no setup it stops at "Locate Unreal Engine 4.27" with an explanation.
+#
+# WHAT IT CANNOT DO YET
+#   - Produce a build that runs the game. Blocker #0: the native module /Script/VotV (Plugins/VotV) does not
+#     exist. With use_votv_placeholder=true the target can link, but the game will not get past preLoad.
+#   - Metal shaders for game materials: the PC pak only has D3D/Vulkan shader archives (docs/ios/BUILD.md).
+#
+# WHAT YOU (repo owner) MUST PROVIDE
+#   Engine (one of):
+#     - self-hosted macOS runner (your Hackintosh) with UE 4.27 built from source:
+#         repo variable IOS_RUNNER_LABELS = ["self-hosted","macOS"]   and   UE_ROOT = /path/to/UnrealEngine
+#     - or secret UE427_ENGINE_ARCHIVE_URL: a private, time-limited link to YOUR OWN prebuilt engine archive
+#       (.tar.gz/.tar.zst/.zip with Engine/ at the top). Never a public mirror: engine source is under Epic's EULA.
+#       GitHub-hosted macOS runners have far less disk than a full UE 4.27 install and newer Xcode than 4.27
+#       supports (12.5-13.x), so expect disk or UBT/clang errors there; the self-hosted runner is the realistic path.
+#   Third-party plugins (src/Plugins is git-ignored): secret VOTV_PLUGINS_ARCHIVE_URL, a private link to an
+#     archive whose top level is the plugin folders (FileSDK/, VictoryBPLibrary/, RHIManager/, ...).
+#     On a self-hosted runner you can instead keep them in the checkout's src/Plugins and skip the secret.
+#   Signing (only for package=true), added as repository secrets, never as files in the repo:
+#     IOS_CERT_P12_BASE64           base64 of your signing certificate + private key (.p12)
+#     IOS_CERT_PASSWORD             password of that .p12
+#     IOS_PROVISION_PROFILE_BASE64  base64 of the .mobileprovision (add "Increased Memory Limit" to the App ID if you can)
+#   Without signing secrets the package step is skipped; re-sign later in Feather anyway.
+#
+# BYOA: this workflow never downloads, cooks from, or embeds VotV-WindowsNoEditor.pak or any game asset.
+#   A guard step fails the job if a .pak/.uasset/.umap/... shows up in the checkout.
+
+name: iOS test build
+
+on:
+  push:
+    branches: ["ios/**", "claude/**"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: "Build configuration"
+        type: choice
+        options: [Development, Shipping]
+        default: Development
+      use_votv_placeholder:
+        description: "Link with the compile-only VotV placeholder if src/Plugins/VotV is missing (game will NOT run)"
+        type: boolean
+        default: true
+      package:
+        description: "Also cook + stage + package an .ipa (needs signing secrets; expected to fail until blocker #0)"
+        type: boolean
+        default: false
+      xcode_path:
+        description: "Optional Xcode.app path for xcode-select, e.g. /Applications/Xcode_13.4.1.app"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Skeleton checks (BYOA, descriptors)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: iOS skeleton checks
+        run: python3 -I tools/ios/check_ios_skeleton.py
+      - name: Repository gate (same as the Android port)
+        shell: pwsh
+        run: ./scripts/check_repository.ps1
+
+  ios-build:
+    name: UE 4.27 iOS build
+    if: github.event_name == 'workflow_dispatch'
+    needs: checks
+    runs-on: ${{ fromJSON(vars.IOS_RUNNER_LABELS || '["macos-14"]') }}
+    timeout-minutes: 360
+    env:
+      CONFIG: ${{ inputs.configuration }}
+      UE_ROOT: ${{ vars.UE_ROOT }}
+      PROJECT: ${{ github.workspace }}/src/VotV.uproject
+      HAS_ENGINE_URL: ${{ secrets.UE427_ENGINE_ARCHIVE_URL != '' }}
+      HAS_PLUGINS_URL: ${{ secrets.VOTV_PLUGINS_ARCHIVE_URL != '' }}
+      HAS_SIGNING: ${{ secrets.IOS_CERT_P12_BASE64 != '' && secrets.IOS_PROVISION_PROFILE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain info
+        run: |
+          sw_vers || true
+          xcodebuild -version || true
+          df -h "$GITHUB_WORKSPACE" || true
+
+      - name: Select Xcode
+        if: inputs.xcode_path != ''
+        run: sudo xcode-select -s "${{ inputs.xcode_path }}"
+
+      - name: Locate Unreal Engine 4.27
+        env:
+          ENGINE_URL: ${{ secrets.UE427_ENGINE_ARCHIVE_URL }}
+        run: |
+          set -euo pipefail
+          if [ -n "${UE_ROOT:-}" ] && [ -x "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" ]; then
+            echo "Using engine at UE_ROOT=$UE_ROOT"
+          elif [ "$HAS_ENGINE_URL" = "true" ]; then
+            dest="$RUNNER_TEMP/UE_4.27"
+            mkdir -p "$dest"
+            echo "Downloading engine archive from the private URL secret (not printed)."
+            curl -fsSL --retry 3 -o "$RUNNER_TEMP/engine.archive" "$ENGINE_URL"
+            tar -xf "$RUNNER_TEMP/engine.archive" -C "$dest"
+            rm -f "$RUNNER_TEMP/engine.archive"
+            echo "UE_ROOT=$dest" >> "$GITHUB_ENV"
+          else
+            echo "::error::No UE 4.27 engine. Set repo variable UE_ROOT on a self-hosted macOS runner, or the secret UE427_ENGINE_ARCHIVE_URL. See docs/ios/BUILD.md (section GitHub Actions)."
+            exit 1
+          fi
+
+      - name: Fetch third-party plugins (private archive)
+        if: env.HAS_PLUGINS_URL == 'true'
+        env:
+          PLUGINS_URL: ${{ secrets.VOTV_PLUGINS_ARCHIVE_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p src/Plugins
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/plugins.archive" "$PLUGINS_URL"
+          tar -xf "$RUNNER_TEMP/plugins.archive" -C src/Plugins
+          rm -f "$RUNNER_TEMP/plugins.archive"
+          ls src/Plugins
+
+      - name: VotV native module (blocker 0)
+        env:
+          USE_PLACEHOLDER: ${{ inputs.use_votv_placeholder }}
+        run: |
+          set -euo pipefail
+          if [ -f src/Plugins/VotV/VotV.uplugin ]; then
+            echo "Real src/Plugins/VotV present."
+          elif [ "$USE_PLACEHOLDER" = "true" ]; then
+            mkdir -p src/Plugins
+            cp -R src/PluginPlaceholders/VotV src/Plugins/VotV
+            echo "::warning::Linking with the VotV PLACEHOLDER. This build cannot run the game (blocker #0)."
+          else
+            echo "::error::src/Plugins/VotV is missing and use_votv_placeholder=false."
+            exit 1
+          fi
+
+      - name: Allow iOS in third-party plugin descriptors
+        run: python3 -I tools/ios/patch_uplugins_for_ios.py --apply src/Plugins || echo "::warning::Some build-for-iOS plugins are missing from src/Plugins (see log above)."
+
+      - name: BYOA guard (no game content in the workspace)
+        run: |
+          set -euo pipefail
+          hits=$(find src -type f \( -iname '*.pak' -o -iname '*.utoc' -o -iname '*.ucas' -o -iname '*.uasset' -o -iname '*.umap' -o -iname '*.uexp' -o -iname '*.ubulk' \) | head -20)
+          if [ -n "$hits" ]; then
+            echo "::error::Game content found in the workspace. BYOA: builds must not contain it."
+            echo "$hits"
+            exit 1
+          fi
+
+      - name: Compile iOS target (no deploy, no signing)
+        run: |
+          set -euo pipefail
+          "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS "$CONFIG" -project="$PROJECT" -SkipDeploy -NoHotReload -WaitMutex
+
+      - name: Import signing material
+        if: inputs.package && env.HAS_SIGNING == 'true'
+        env:
+          P12_B64: ${{ secrets.IOS_CERT_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_CERT_PASSWORD }}
+          PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE_BASE64 }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/votv-signing.keychain-db"
+          kcpass="$(uuidgen)"
+          security create-keychain -p "$kcpass" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpass" "$kc"
+          printf '%s' "$P12_B64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$kcpass" "$kc" >/dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/cert.p12"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          printf '%s' "$PROFILE_B64" | base64 --decode > "$HOME/Library/MobileDevice/Provisioning Profiles/votv-ci.mobileprovision"
+          echo "VOTV_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+
+      - name: Package .ipa (expected to fail until blocker 0 is solved)
+        if: inputs.package && env.HAS_SIGNING == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # Engine content + our code only. The project has no Content/ folder: the game pak is the player's own (BYOA).
+          cmdline="$(cut -d' ' -f2- scripts/ios/UE4CommandLine.txt)"
+          "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun -project="$PROJECT" -platform=IOS \
+            -clientconfig="$CONFIG" -skipbuild -cook -stage -package -pak -nop4 -utf8output -unattended \
+            -cmdline="$cmdline" -archive -archivedirectory="$RUNNER_TEMP/ios-archive"
+
+      - name: Package skipped (no signing secrets)
+        if: inputs.package && env.HAS_SIGNING != 'true'
+        run: echo "::notice::package=true but IOS_CERT_P12_BASE64 / IOS_PROVISION_PROFILE_BASE64 are not set, so the .ipa step was skipped."
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-logs
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            ~/Library/Logs/Unreal Engine/**
+            ${{ env.UE_ROOT }}/Engine/Programs/AutomationTool/Saved/Logs/**
+            ${{ env.UE_ROOT }}/Engine/Programs/UnrealBuildTool/Log*.txt
+
+      - name: Upload .ipa
+        if: inputs.package && env.HAS_SIGNING == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: votv-ios-ipa
+          retention-days: 3
+          if-no-files-found: ignore
+          path: ${{ runner.temp }}/ios-archive/**/*.ipa
+
+      - name: Remove signing keychain
+        if: always()
+        run: |
+          if [ -n "${VOTV_KEYCHAIN:-}" ]; then security delete-keychain "$VOTV_KEYCHAIN" || true; fi
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/votv-ci.mobileprovision"
