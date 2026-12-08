@@ -105,6 +105,25 @@ TODO(verify): что MetalRHI 4.27 для iOS сам выбирает этот �
    здесь нет).
 4. Шаг 5: архив `SF_METAL_MRT` с теми же хешами и привязка параметров в шейдер-картах.
 
+## Шаг 3 на своём маке
+
+Всё на машине игрока, со своей копией игры:
+
+```
+# 1. Достать архивы шейдеров из pak (можно прямо из 7z, без распаковки pak на диск)
+7zz e -so game.7z '*/VotV-WindowsNoEditor.pak' -r | python3 -I tools/shaders/pak_stream_extract.py index  work/sparse.pak VotV/Content/ShaderArchive-VotV-SF_VULKAN_SM5.ushaderbytecode
+7zz e -so game.7z '*/VotV-WindowsNoEditor.pak' -r | python3 -I tools/shaders/pak_stream_extract.py extract work/sparse.pak work/arch VotV/Content/ShaderArchive-VotV-SF_VULKAN_SM5.ushaderbytecode
+# 2. SPIR-V, затем MSL с раскладкой Metal
+python3 -I tools/shaders/shader_archive.py spirv work/arch/ShaderArchive-VotV-SF_VULKAN_SM5.ushaderbytecode work/spv
+python3 -I tools/shaders/metal_remap.py work/spv work/msl --argument-buffers-over-limit
+# 3. Компилятор Metal (нужен Xcode), в выводе только счётчики и тексты ошибок без исходника
+python3 -I tools/shaders/metal_compile_check.py work/msl
+```
+
+Нужны `spirv-cross` (`brew install spirv-cross`), 7-Zip (`brew install sevenzip`) и `pip install lz4`.
+Этот шаг не выносится в GitHub Actions: workflow, который сам скачивает игру на раннер публичного
+репозитория, противоречит правилу BYOA, а все результаты здесь — производные контента игры.
+
 ## Правила
 
 - Шейдеры, `.spv`, `.metal` и `metallib` из игры — это контент игры. В репозиторий не коммитятся
