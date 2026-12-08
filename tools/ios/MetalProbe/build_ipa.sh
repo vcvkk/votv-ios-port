@@ -39,7 +39,7 @@ app="$work/Payload/VotVMetalProbe.app"
 mkdir -p "$app/Licenses"
 xcrun --sdk iphoneos clang++ "${flags[@]}" "${objs[@]}" -o "$app/VotVMetalProbe" \
   -framework UIKit -framework Foundation -framework Metal -framework UniformTypeIdentifiers
-plutil -convert binary1 -o "$app/Info.plist" "$here/Info.plist"
+plutil -convert binary1 -o "$app/Info.plist" "$here/Resources/Info.plist"
 cp "$x/LICENSE" "$app/Licenses/SPIRV-Cross-LICENSE.txt"
 cp "$work/lz4/lib/LICENSE" "$app/Licenses/lz4-LICENSE.txt"
 (cd "$work" && zip -qry "$out/VotVMetalProbe-unsigned.ipa" Payload)
