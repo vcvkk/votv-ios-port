@@ -70,8 +70,10 @@ jobs:
         # Covers scripts/check_repository.ps1 (10 MiB + forbidden files) and more. That .ps1 is not run here:
         # on Linux its Get-Item misses dotfiles (.gitattributes) and fails.
         run: python3 -I tools/ios/check_ios_skeleton.py
-      - name: Shader archive tool self-test (synthetic data, no game files)
-        run: python3 -I tools/shaders/test_shader_archive.py
+      - name: Shader tools self-tests (synthetic data, no game files)
+        run: |
+          python3 -I tools/shaders/test_shader_archive.py
+          python3 -I tools/shaders/test_metal_remap.py
 
   ios-build:
     name: UE 4.27 iOS build
