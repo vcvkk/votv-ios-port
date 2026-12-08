@@ -55,8 +55,8 @@ jobs:
           curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJ -C "$THEOS/toolchain"
           ls "$THEOS/toolchain" "$THEOS/toolchain/linux/iphone/bin" | head -40
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
-          (cd "$RUNNER_TEMP/sdks" && ls -d iPhoneOS*.sdk)
-          sdk=$(cd "$RUNNER_TEMP/sdks" && ls -d iPhoneOS1[4-9]*.sdk | sort -V | tail -1)
+          git -C "$RUNNER_TEMP/sdks" ls-tree --name-only HEAD | grep -i iphoneos
+          sdk=$(git -C "$RUNNER_TEMP/sdks" ls-tree --name-only HEAD | grep -E '^iPhoneOS1[4-9][0-9.]*\.sdk$' | sort -V | tail -1)
           (cd "$RUNNER_TEMP/sdks" && git sparse-checkout set "$sdk")
           mkdir -p "$THEOS/sdks" && mv "$RUNNER_TEMP/sdks/$sdk" "$THEOS/sdks/"
           echo "SDK: $sdk"
