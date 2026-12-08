@@ -36,6 +36,7 @@ OP_NAME, OP_DECORATE, OP_ENTRY_POINT = 5, 71, 15
 OP_TYPE_IMAGE, OP_TYPE_SAMPLER, OP_TYPE_SAMPLED_IMAGE = 25, 26, 27
 OP_TYPE_ARRAY, OP_TYPE_RUNTIME_ARRAY, OP_TYPE_STRUCT, OP_TYPE_POINTER = 28, 29, 30, 32
 OP_VARIABLE = 59
+OP_IMAGE_TEXEL_POINTER = 60
 DEC_BLOCK, DEC_BUFFER_BLOCK, DEC_BINDING, DEC_DESCRIPTOR_SET = 2, 3, 33, 34
 SC_UNIFORM_CONSTANT, SC_UNIFORM, SC_STORAGE_BUFFER = 0, 2, 12
 DIM_BUFFER = 5
@@ -68,6 +69,7 @@ def literal_string(ops):
 def scan(words):
     names, decos, binding_pos = {}, collections.defaultdict(dict), {}
     types, ptrs, variables, model = {}, {}, [], None
+    texel_ptr_images = set()
     for p, op, ops in instructions(words):
         if op == OP_NAME:
             names[ops[0]] = literal_string(ops[1:])
@@ -93,7 +95,9 @@ def scan(words):
             ptrs[ops[0]] = (ops[1], ops[2])
         elif op == OP_VARIABLE:
             variables.append((ops[1], ops[0], ops[2]))  # id, pointer type, storage class
-    return names, decos, binding_pos, types, ptrs, variables, model
+        elif op == OP_IMAGE_TEXEL_POINTER:
+            texel_ptr_images.add(ops[2])  # result type, result, image variable, coordinate, sample
+    return names, decos, binding_pos, types, ptrs, variables, model, texel_ptr_images
 
 
 def classify(type_id, storage, types, decos):
@@ -122,7 +126,7 @@ def classify(type_id, storage, types, decos):
 
 
 def plan(words, vertex_stream_slots):
-    names, decos, binding_pos, types, ptrs, variables, model = scan(words)
+    names, decos, binding_pos, types, ptrs, variables, model, texel_ptr_images = scan(words)
     res = []
     for var_id, ptr_type, storage in variables:
         if storage not in (SC_UNIFORM_CONSTANT, SC_UNIFORM, SC_STORAGE_BUFFER):
@@ -134,13 +138,24 @@ def plan(words, vertex_stream_slots):
         if table is None:
             continue
         name = names.get(var_id) or names.get(pointee) or "_%d" % var_id
-        res.append(dict(id=var_id, name=name, kind=kind, table=table,
-                        set=decos[var_id].get(DEC_DESCRIPTOR_SET, 0), binding=decos[var_id][DEC_BINDING]))
+        r = dict(id=var_id, name=name, kind=kind, table=table,
+                 set=decos[var_id].get(DEC_DESCRIPTOR_SET, 0), binding=decos[var_id][DEC_BINDING])
+        if kind == "storage_texel_buffer" and var_id in texel_ptr_images:
+            # Atomics on a texel buffer: before MSL 3.1 SPIRV-Cross also binds a `device atomic_uint*`
+            # alias of it in the buffer table, at the same index as the texture (from the Binding
+            # decoration). That index must therefore be free in both tables.
+            r["atomic_buffer_alias"] = True
+        res.append(r)
     res.sort(key=lambda r: (r["set"], r["binding"], r["id"]))
     nxt = collections.Counter()
     for r in res:
         if r["table"] == "combined":
             raise ValueError("combined image-samplers are not handled (UE Vulkan SM5 uses separate ones)")
+        if r.get("atomic_buffer_alias"):
+            idx = max(nxt["texture"], nxt["buffer"])
+            r["metal_index"] = idx
+            nxt["texture"] = nxt["buffer"] = idx + 1
+            continue
         r["metal_index"] = nxt[r["table"]]
         nxt[r["table"]] += 1
     limits = dict(LIMITS)
@@ -148,6 +163,15 @@ def plan(words, vertex_stream_slots):
         limits["buffer"] -= vertex_stream_slots
     over = {t: nxt[t] for t in limits if nxt[t] > limits[t]}
     return model, res, dict(nxt), over, binding_pos
+
+
+def argument_buffer_ids(res):
+    """Renumber resources for argument buffers: one [[id(n)]] sequence per descriptor set."""
+    per_set = collections.Counter()
+    for r in res:
+        r["metal_index"] = per_set[r["set"]]
+        per_set[r["set"]] += 1
+    return res
 
 
 def patched(words, res, binding_pos):
@@ -169,6 +193,12 @@ def convert(path, out_dir, cross, vertex_stream_slots, ab_over_limit):
             "--msl-texture-buffer-native"]
     used_ab = bool(over) and ab_over_limit
     if used_ab:
+        # Inside one argument buffer every member shares a single [[id(n)]] space, so the per-table
+        # indices above would collide (buffer 0, texture 0, sampler 0...). Number all resources of a
+        # descriptor set in one sequence instead; layout.json then holds argument-buffer ids.
+        argument_buffer_ids(res)
+        with open(spv, "wb") as f:
+            f.write(patched(words, res, binding_pos))
         # Argument buffers lift the 31-entry texture table limit. Past 31 textures per stage this needs
         # Tier 2 argument buffers (A13 and later); TODO(verify) on a device. The SPIRV-Cross 2021 CLI
         # rejects --msl-argument-buffers-tier, so the tier is not passed here.
