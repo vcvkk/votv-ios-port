@@ -10,7 +10,8 @@
 |---|---|
 | `src/Source/VotV.Target.cs` | iOS-ветка; `VotV_Coop` не собирается под iOS (его зависимости есть только под Android) |
 | `src/Source/VotV_Mobile/VotV_Mobile.Build.cs` | iOS-ветка: `UIKit`, `UniformTypeIdentifiers`, `NavigationSystem` |
-| `src/Source/VotV_Mobile/IOS/VotVIOSDocumentPicker.h/.mm` | заглушка импорта pak через `UIDocumentPickerViewController` вместо Android SAF (TODO в файле) |
+| `src/Source/VotV_Mobile/IOS/VotVIOSDocumentPicker.h/.mm`, `VotVIOSFirstRun.mm` | импорт своего pak через `UIDocumentPickerViewController` вместо Android SAF: проверка места, копирование частями с прогрессом и SHA-256, проверка, что это pak, исключение из iCloud-бэкапа; при первом запуске `StartupModule` ждёт импорта. Не собрано, TODO(verify) в файлах |
+| `docs/ios/SAVES.md`, `docs/ios/SHADERS-Metal.md`, `tools/shaders/` | сейвы (сейвы с ПК не грузятся) и план перевода шейдеров Vulkan→Metal с инструментом для извлечения SPIR-V |
 | `src/VotV.uproject` | `VotV_Coop` с `BlacklistPlatforms: IOS`, `AvfMedia` только для iOS |
 | `src/Config/DefaultEngine.ini` | секция `IOSRuntimeSettings`: MetalMRT, iOS 14+, «Файлы», без bitcode, bundle `com.vcvkk.votv`, доп. ключи Info.plist |
 | `src/Config/IOS/IOS{Engine,Game,Input,DeviceProfiles}.ini` | cvar'ы из Android-конфига без Vulkan, пул текстур, упаковка Metal, ввод |
