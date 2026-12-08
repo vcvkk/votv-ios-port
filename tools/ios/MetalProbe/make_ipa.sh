@@ -9,8 +9,12 @@ test -n "$app" || { echo "VotVMetalProbe.app not found; run make first"; exit 1;
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/Payload"
 cp -R "$app" "$work/Payload/"
+# make (without stage/package) leaves Resources/ out of the bundle and puts the dSYM inside it.
+cp -R "$here/Resources/." "$work/Payload/VotVMetalProbe.app/"
+rm -rf "$work/Payload/VotVMetalProbe.app/"*.dSYM
 mkdir -p "$work/Payload/VotVMetalProbe.app/Licenses"
 cp "$here/deps/SPIRV-Cross/LICENSE" "$work/Payload/VotVMetalProbe.app/Licenses/SPIRV-Cross-LICENSE.txt"
 cp "$here/deps/lz4/lib/LICENSE" "$work/Payload/VotVMetalProbe.app/Licenses/lz4-LICENSE.txt"
+test -f "$work/Payload/VotVMetalProbe.app/Info.plist"
 (cd "$work" && zip -qry "$out/VotVMetalProbe-unsigned.ipa" Payload)
 echo "built $out/VotVMetalProbe-unsigned.ipa"

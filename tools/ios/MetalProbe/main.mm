@@ -162,7 +162,11 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
             if ([dev supportsFamily:(MTLGPUFamily)(MTLGPUFamilyApple1 + f - 1)]) best = f;
         [s appendFormat:@"MTLGPUFamilyApple%d (A13 = Apple6)\n", best];
     }
-    [s appendFormat:@"Argument buffers tier %d (больше 31 текстуры нужен Tier 2)\n\n", dev.argumentBuffersSupport == MTLArgumentBuffersTier2 ? 2 : 1];
+    [s appendFormat:@"Argument buffers tier %d (больше 31 текстуры нужен Tier 2)\n", dev.argumentBuffersSupport == MTLArgumentBuffersTier2 ? 2 : 1];
+    // The PC pak's textures are BC (DXT). Without hardware BC they must be transcoded for iOS.
+    NSString* bc = @"нет данных (iOS < 16.4)";
+    if (@available(iOS 16.4, *)) bc = dev.supportsBCTextureCompression ? @"да" : @"нет";
+    [s appendFormat:@"Текстуры BC (как в pak для ПК): %@\n\n", bc];
     [self append:s];
 }
 
