@@ -1,0 +1,51 @@
+# Unsigned test app that converts the player's own Vulkan shaders to Metal ON THE DEVICE and asks the
+# GPU driver to build them (tools/ios/MetalProbe). Sideload the .ipa with Feather, pick your own
+# VotV-WindowsNoEditor.pak in Files, share the log.
+#
+# BYOA: this workflow never touches the game. The .ipa holds only this repo's code plus SPIRV-Cross and
+# lz4 (fetched at pinned tags, licenses inside the app); shaders are made on the device from the pak
+# the player picks and are never stored in the app, the repo or an artifact.
+name: Metal probe app
+
+on:
+  push:
+    branches: ["claude/**", "ios/**"]
+    paths: ["tools/ios/MetalProbe/**", ".github/workflows/metal-probe.yml"]
+  pull_request:
+    paths: ["tools/ios/MetalProbe/**", ".github/workflows/metal-probe.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-linux:
+    name: Probe core builds on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build probe_cli (same core as the app)
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch 2021-01-15 https://github.com/KhronosGroup/SPIRV-Cross.git "$RUNNER_TEMP/SPIRV-Cross"
+          git clone -q --depth 1 --branch v1.10.0 https://github.com/lz4/lz4.git "$RUNNER_TEMP/lz4"
+          x="$RUNNER_TEMP/SPIRV-Cross"
+          gcc -O2 -c "$RUNNER_TEMP/lz4/lib/lz4.c" -o "$RUNNER_TEMP/lz4.o"
+          g++ -std=c++17 -O1 -Wall -I"$x" -I"$RUNNER_TEMP/lz4/lib" tools/ios/MetalProbe/probe_core.cpp tools/ios/MetalProbe/probe_cli.cpp \
+            "$x/spirv_cross.cpp" "$x/spirv_parser.cpp" "$x/spirv_cross_parsed_ir.cpp" "$x/spirv_cfg.cpp" "$x/spirv_glsl.cpp" "$x/spirv_msl.cpp" \
+            "$RUNNER_TEMP/lz4.o" -o "$RUNNER_TEMP/probe_cli"
+          "$RUNNER_TEMP/probe_cli" || test $? -eq 2
+
+  ipa:
+    name: Unsigned .ipa (macOS)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: tools/ios/MetalProbe/build_ipa.sh "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VotVMetalProbe-unsigned-ipa
+          path: ${{ runner.temp }}/out/VotVMetalProbe-unsigned.ipa
+          retention-days: 30
+          if-no-files-found: error
