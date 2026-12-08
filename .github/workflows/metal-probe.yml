@@ -82,7 +82,9 @@ jobs:
 
   ipa-macos:
     name: Unsigned .ipa (macOS, Xcode)
-    runs-on: macos-15
+    # macos-15-intel: the arm64 macos-15 pool dropped this job on 2026-12-08 ("not acquired ... capacity
+    # constraints"). Xcode cross-compiles the arm64 iOS app the same way on Intel.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
