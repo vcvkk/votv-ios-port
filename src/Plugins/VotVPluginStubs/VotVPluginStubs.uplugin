@@ -1,0 +1,21 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.10.0_2-stubs.1",
+	"FriendlyName": "VotV plugin stand-ins",
+	"Description": "Stand-in modules for third-party /Script packages that VotV content calls but that are not built for iOS (MagicNode, MeshOps, VehicleSystem, DriftIsland). Only the symbols the game's content imports. Do not enable together with the real plugins: the module names are the same.",
+	"Category": "VotV",
+	"CreatedBy": "votv-ios-port",
+	"EnabledByDefault": true,
+	"CanContainContent": false,
+	"Modules": [
+		{ "Name": "MagicNodeRuntime", "Type": "Runtime", "LoadingPhase": "PreDefault" },
+		{ "Name": "MeshOpsPlugin", "Type": "Runtime", "LoadingPhase": "Default" },
+		{ "Name": "OpsMeshComponent", "Type": "Runtime", "LoadingPhase": "Default" },
+		{ "Name": "VehicleSystemPlugin", "Type": "Runtime", "LoadingPhase": "Default" },
+		{ "Name": "DriftIslandPlugin", "Type": "Runtime", "LoadingPhase": "Default" }
+	],
+	"Plugins": [
+		{ "Name": "ProceduralMeshComponent", "Enabled": true }
+	]
+}

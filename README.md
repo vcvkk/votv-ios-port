@@ -12,7 +12,7 @@
 
 ## Блокеры
 
-1. **Нативный код игры.** В репозитории нет `Plugins/VotV` (`bpCodeLib`, `/Script/VotV`). Без него cooked-Blueprint'ы ПК-версии не загрузятся.
+1. **Нативный код игры.** `src/Plugins/VotV` (`/Script/VotV`) восстановлен по рефлексии exe 0.10.0_2: точные сигнатуры, тела частично написаны заново, часть заглушки. Ни разу не компилировался. Статус по каждой функции: `docs/ios/NATIVES-VotV.md`.
 2. **Плагины и зависимости.** Кроме `VotV`, отсутствуют ещё 12 плагинов, включённых в `VotV.uproject` (RHIManager, HLSLMaterialRuntime, LowEntry, VictoryBPLibrary, RuntimeAudioImporter и др.), а также библиотеки `ThirdParty/CoopDeps`. Их нужно получить и собрать под iOS.
 3. **Рендер Vulkan → Metal.** UE 4.27 на iOS работает только через Metal. Vulkan-хуки Android-порта (SPIR-V, PSO, барьеры, swapchain) не переносятся. Нужны deferred-рендер `MetalMRT` и перекук контента под `SF_METAL_MRT` / ASTC.
 4. **Память.** Пик Android-порта около 2 ГБ. На iOS нужен энтайтлмент `com.apple.developer.kernel.increased-memory-limit` и устройства с 6 ГБ ОЗУ и больше.

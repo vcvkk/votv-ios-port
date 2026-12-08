@@ -10,12 +10,13 @@
 |---|---|
 | `src/Source/VotV.Target.cs` | iOS-ветка; `VotV_Coop` не собирается под iOS (его зависимости есть только под Android) |
 | `src/Source/VotV_Mobile/VotV_Mobile.Build.cs` | iOS-ветка: `UIKit`, `UniformTypeIdentifiers`, `NavigationSystem` |
-| `src/Source/VotV_Mobile/IOS/VotVIOSDocumentPicker.h/.mm` | заглушка импорта pak через `UIDocumentPickerViewController` вместо Android SAF (TODO в файле) |
+| `src/Source/VotV_Mobile/IOS/VotVIOSDocumentPicker.h/.mm`, `VotVIOSFirstRun.mm` | импорт своего pak через `UIDocumentPickerViewController` вместо Android SAF: проверка места, копирование частями с прогрессом и SHA-256, проверка, что это pak, исключение из iCloud-бэкапа; при первом запуске `StartupModule` ждёт импорта. Не собрано, TODO(verify) в файлах |
+| `docs/ios/SAVES.md`, `docs/ios/SHADERS-Metal.md`, `tools/shaders/` | сейвы (сейвы с ПК не грузятся) и план перевода шейдеров Vulkan→Metal с инструментом для извлечения SPIR-V |
 | `src/VotV.uproject` | `VotV_Coop` с `BlacklistPlatforms: IOS`, `AvfMedia` только для iOS |
 | `src/Config/DefaultEngine.ini` | секция `IOSRuntimeSettings`: MetalMRT, iOS 14+, «Файлы», без bitcode, bundle `com.vcvkk.votv`, доп. ключи Info.plist |
 | `src/Config/IOS/IOS{Engine,Game,Input,DeviceProfiles}.ini` | cvar'ы из Android-конфига без Vulkan, пул текстур, упаковка Metal, ввод |
 | `src/Build/IOS/VotV.entitlements` | `increased-memory-limit` + `extended-virtual-addressing` |
-| `src/PluginPlaceholders/VotV/` | заглушка блокера №0 и список того, что нужно восстановить |
+| `src/Plugins/VotV/` | восстановленный модуль `/Script/VotV` (блокер №0), статус в `NATIVES-VotV.md` |
 | `scripts/ios/UE4CommandLine.txt` | командная строка для iOS: `-DisablePlugins` как у Android, без `-vulkan` |
 | `tools/ios/patch_uplugins_for_ios.py` | добавляет `IOS` в allow-list плагинов, которые собираем под iOS |
 | `tools/ios/check_ios_skeleton.py` | проверки для CI (BYOA, JSON, plist) |
@@ -34,7 +35,7 @@
    ```bash
    python3 tools/ios/patch_uplugins_for_ios.py --apply src/Plugins
    ```
-   Без настоящего `Plugins/VotV` можно проверить только компиляцию: `cp -R src/PluginPlaceholders/VotV src/Plugins/VotV`.
+   `src/Plugins/VotV` уже лежит в git (восстановленный модуль), архив плагинов не должен его перезаписывать.
 5. **Компиляция:**
    ```bash
    "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS Development -project="$PWD/src/VotV.uproject" -SkipDeploy
@@ -95,7 +96,7 @@
 
 ## Что ещё блокирует запуск игры
 
-1. **Блокер №0:** нет `/Script/VotV` (`src/PluginPlaceholders/VotV/Source/VotV/Public/VotVBlocker0.h`).
+1. **Блокер №0:** `/Script/VotV` восстановлен не полностью: заглушки и непроверенные тела (`docs/ios/NATIVES-VotV.md`), модуль не компилировался.
 2. **Metal-шейдеры** для материалов игры: путь B/C выше.
 3. **Сторонние плагины** не в репо, `VictoryBPLibrary`/`FileSDK` нужно доработать под iOS руками.
 4. **Платформенная обвязка:** импорт pak — заглушка; `idleTimerDisabled`, `os_log`, диагностика памяти, watchdog под iOS не написаны.

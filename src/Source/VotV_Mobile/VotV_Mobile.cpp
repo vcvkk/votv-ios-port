@@ -104,6 +104,9 @@
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "IPlatformFilePak.h"
+#if PLATFORM_IOS
+#include "IOS/VotVIOSDocumentPicker.h"
+#endif
 
 DEFINE_LOG_CATEGORY_STATIC(LogVotVMobile, Log, All);
 
@@ -1796,6 +1799,10 @@ class FVotV_MobileModule : public FDefaultGameModuleImpl
 public:
 	virtual void StartupModule() override
 	{
+#if PLATFORM_IOS
+		// BYOA first run: block until the player imports their own pak (IOS/VotVIOSFirstRun.mm).
+		VotVIOS::RunFirstRunGateBlocking();
+#endif
 #if PLATFORM_ANDROID
 		extern FString GExternalFilePath;
 		{
