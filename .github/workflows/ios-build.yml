@@ -71,10 +71,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: iOS skeleton checks
+        # Covers scripts/check_repository.ps1 (10 MiB + forbidden files) and more. That .ps1 is not run here:
+        # on Linux its Get-Item misses dotfiles (.gitattributes) and fails.
         run: python3 -I tools/ios/check_ios_skeleton.py
-      - name: Repository gate (same as the Android port)
-        shell: pwsh
-        run: ./scripts/check_repository.ps1
 
   ios-build:
     name: UE 4.27 iOS build
