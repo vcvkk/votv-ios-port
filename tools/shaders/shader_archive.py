@@ -23,7 +23,10 @@ A shader whose Size != UncompressedSize is compressed. 4.27 uses LZ4 for shader 
 
 The decompressed Vulkan shader is "FVulkanShaderHeader + SPIR-V + optional data". Instead of parsing
 the header (its layout changes between engine versions), the SPIR-V part is found by its magic
-0x07230203 and its length by walking the SPIR-V instruction stream.
+0x07230203 at any byte offset; its length is the int32 word count in front of it (TArray<uint32>),
+or, if that does not fit, the end of the SPIR-V instruction stream.
+Checked on VotV 0.10.0_2: the archive layout matches, every shader is LZ4, and every module found
+this way passes spirv-val.
 """
 import os
 import shutil
@@ -102,10 +105,21 @@ def shader_bytes(data, a, i):
 
 
 def find_spirv(code):
-    """Return the SPIR-V module inside a Vulkan shader blob, or None."""
-    for start in range(0, len(code) - 20, 4):
-        if struct.unpack_from("<I", code, start)[0] != SPIRV_MAGIC:
-            continue
+    """Return the SPIR-V module inside a Vulkan shader blob, or None.
+
+    The header in front of the SPIR-V has no fixed alignment (on VotV 0.10.0_2 the module starts
+    at every offset mod 4), so the magic is searched byte by byte.
+    """
+    magic = struct.pack("<I", SPIRV_MAGIC)
+    start = code.find(magic)
+    # UE serializes the module as TArray<uint32>: an int32 word count sits right before the magic.
+    # Trust it when it fits; walking the instruction stream would run into the data after the module
+    # (on VotV 0.10.0_2 a second copy of the module follows the first).
+    if start >= 4:
+        words = struct.unpack_from("<i", code, start - 4)[0]
+        if 5 < words and start + words * 4 <= len(code):
+            return code[start:start + words * 4]
+    while start >= 0 and start + 20 <= len(code):
         p = start + 20  # 5-word header: magic, version, generator, bound, schema
         while p + 4 <= len(code):
             wc = struct.unpack_from("<I", code, p)[0] >> 16
@@ -114,6 +128,7 @@ def find_spirv(code):
             p += wc * 4
         if p > start + 20:
             return code[start:p]
+        start = code.find(magic, start + 1)
     return None
 
 
