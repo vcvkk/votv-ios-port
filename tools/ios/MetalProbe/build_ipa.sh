@@ -11,8 +11,8 @@ out="$(cd "$out" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-# SPIRV-Cross 2021-01-15: the version the shader numbers in docs/ios/SHADERS-Metal.md were checked with.
-git clone -q --depth 1 --branch 2021-01-15 https://github.com/KhronosGroup/SPIRV-Cross.git "$work/SPIRV-Cross"
+# SPIRV-Cross vulkan-sdk-1.3.296.0: older tags (2021-01-15) drop gl_Position from 188 VotV vertex shaders.
+git clone -q --depth 1 --branch vulkan-sdk-1.3.296.0 https://github.com/KhronosGroup/SPIRV-Cross.git "$work/SPIRV-Cross"
 git clone -q --depth 1 --branch v1.10.0 https://github.com/lz4/lz4.git "$work/lz4"
 
 sdk="$(xcrun --sdk iphoneos --show-sdk-path)"

@@ -138,9 +138,15 @@ XDG_RUNTIME_DIR=/run/user/0 WINEPREFIX=~/wine-metal python3 -I tools/shaders/met
 ## На устройстве игрока
 
 `tools/ios/MetalProbe/probe_core.cpp` повторяет весь путь (индекс pak → архив → LZ4 → SPIR-V →
-раскладка Metal → SPIRV-Cross 2021-01-15) на C++, чтобы MSL получался на телефоне из pak игрока и
+раскладка Metal → SPIRV-Cross `vulkan-sdk-1.3.296.0`) на C++, чтобы MSL получался на телефоне из pak игрока и
 нигде больше не хранился. На копии 0.10.0_2 (`probe_cli`): 14 100 VS, PS и CS за 26 с на одном ядре ПК,
 привязки ресурсов совпадают с `metal_remap.py`. Тестовое приложение с этим ядром описано в `IPA-ACTIONS.md`.
+
+Вывод ядра тоже проверен компилятором Metal под Wine (`-std=ios-metal2.1`): Global 1865 из 1865,
+VotV 12 235 из 12 235 (VS, PS, CS; не собираются только 20 GS, как выше). С тегом SPIRV-Cross
+`2021-01-15` из исходников 188 VS VotV падали с `invalid return type … for vertex function`: эта
+версия выкидывает `gl_Position` из выхода. Пакет Debian с тем же номером версии этого не делал, поэтому
+первые прогоны были чистыми. Начиная с `vulkan-sdk-1.3.296.0` всё собирается, этот тег и закреплён.
 
 ## Что дальше
 

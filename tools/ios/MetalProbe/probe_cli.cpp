@@ -1,6 +1,7 @@
 // Desktop check of probe_core on the player's own pak (macOS or Linux), the same code the iOS app runs.
 //
 //   probe_cli <VotV-WindowsNoEditor.pak> [out_dir]
+//   probe_cli --textures <VotV-WindowsNoEditor.pak>   (pixel formats named by cooked texture packages)
 //
 // Prints counts per archive and stage. With out_dir it also writes <n>_<stage>_<hash>.metal files named
 // like tools/shaders/shader_archive.py does, so the output can be diffed against the Python tools or fed
@@ -9,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cctype>
 #include <cstdio>
 #include <fstream>
 #include <map>
@@ -16,9 +18,38 @@
 
 #include "probe_core.h"
 
+// Counts the PF_* pixel-format names in each package that mentions Texture2D. A rough census for the
+// texture plan (docs/ios/TEXTURES-iOS.md), not a parser: it prints names only, never texture data.
+static int texture_census(const votv::Pak& pak) {
+    std::map<std::string, int> fmt;
+    int packages = 0;
+    for (const std::string& p : pak.paths_ending_with(".uasset")) {
+        auto b = pak.read_file(p);
+        std::string s(b.begin(), b.end());
+        if (s.find("Texture2D") == std::string::npos) continue;
+        bool any = false;
+        for (size_t i = s.find("PF_"); i != std::string::npos; i = s.find("PF_", i + 3)) {
+            size_t j = i + 3;
+            while (j < s.size() && (std::isalnum(static_cast<unsigned char>(s[j])) || s[j] == '_')) ++j;
+            std::string name = s.substr(i, j - i);
+            if (name.find("_GEN_VARIABLE") != std::string::npos) continue;  // material parameter, not a format
+            fmt[name]++;
+            any = true;
+        }
+        packages += any;
+    }
+    uint64_t bulk = 0;
+    for (const std::string& p : pak.paths_ending_with(".ubulk")) bulk += pak.read_file(p).size();
+    std::printf("texture packages: %d, .ubulk total: %.2f GB\n", packages, bulk / 1e9);
+    for (const auto& [name, n] : fmt) std::printf("  %-20s %d\n", name.c_str(), n);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    bool textures = argc > 1 && std::string(argv[1]) == "--textures";
+    if (textures) { ++argv; --argc; }
     if (argc < 2) {
-        std::fprintf(stderr, "usage: %s <pak> [out_dir]\n", argv[0]);
+        std::fprintf(stderr, "usage: %s [--textures] <pak> [out_dir]\n", argv[0]);
         return 2;
     }
     int fd = open(argv[1], O_RDONLY);
@@ -37,6 +68,7 @@ int main(int argc, char** argv) {
             return true;
         }, uint64_t(st.st_size));
         std::printf("pak v%u, %zu files\n", pak.version(), pak.file_count());
+        if (textures) return texture_census(pak);
         for (const std::string& path : pak.paths_ending_with("-SF_VULKAN_SM5.ushaderbytecode")) {
             auto data = pak.read_file(path);
             auto a = votv::parse_shader_archive(data);

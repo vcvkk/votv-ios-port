@@ -1,5 +1,5 @@
 # Theos build of the Metal probe (Linux or macOS). Third-party sources go to deps/ first:
-#   git clone --depth 1 --branch 2021-01-15 https://github.com/KhronosGroup/SPIRV-Cross.git deps/SPIRV-Cross
+#   git clone --depth 1 --branch vulkan-sdk-1.3.296.0 https://github.com/KhronosGroup/SPIRV-Cross.git deps/SPIRV-Cross
 #   git clone --depth 1 --branch v1.10.0 https://github.com/lz4/lz4.git deps/lz4
 #   make FINALPACKAGE=1 && ./make_ipa.sh <out_dir>
 TARGET := iphone:clang:latest:14.0
