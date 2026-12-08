@@ -1,0 +1,32 @@
+# Плагины VotV на iOS
+
+Источник: `.uplugin` из pak игры **Alpha 0.10.0_2**. У 13 из 37 включённых плагинов в списке разрешённых платформ модулей (`WhitelistPlatforms`) нет iOS. Ниже решение по каждому.
+
+Самих плагинов в репозитории нет: это сторонний код (маркетплейс, Rama, Valve и т. д.), а `src/Plugins/` в `.gitignore`. Поэтому «настроить .uplugin под iOS» здесь означает три механизма:
+
+1. **build** — добавить `IOS` в `WhitelistPlatforms` рантайм-модулей твоей локальной копии плагина: `python3 tools/ios/patch_uplugins_for_ios.py --apply <папка с плагинами>`. Скрипт трогает только плагины из строк «build».
+2. **disable** — `.uplugin` не меняем: без `IOS` в списке UBT модуль под iOS просто не собирает, а `scripts/ios/UE4CommandLine.txt` выключает плагин в рантайме (`-DisablePlugins=…`, тот же список, что у Android-порта, плюс `MeshOpsPlugin`).
+3. **swap** — замена движковым аналогом. В `src/VotV.uproject` добавлена только одна ссылка: `AvfMedia` с `WhitelistPlatforms: ["IOS"]`, Android и ПК она не трогает.
+
+Если cooked-Blueprint'ы ссылаются на классы выключенного плагина (`/Script/<Plugin>`), нужна **заглушка**: модуль с тем же именем пакета, классами и функциями, пустые тела. Список символов брать из импорт-таблиц ассетов своей копии игры, как для `Plugins/VotV`. Какие заглушки реально нужны, станет видно только по логу загрузки (это после блокера №0).
+
+| Плагин | Разрешено сейчас | Что делает | Решение для iOS | Статус |
+|---|---|---|---|---|
+| `FileSDK` (Incanta) | Win, Mac, Linux | файлы и папки из BP | **build**: `IOS` в allow-list, пути только через `FPaths`/песочницу | скрипт готов, сборка не проверялась |
+| `VictoryBPLibrary` (Rama) | Win | BP-утилиты | **build**: `IOS` в allow-list, Windows-функции (`ShellExecute`, буфер обмена, диалоги) завернуть в `#if PLATFORM_WINDOWS` вручную | скрипт готов, правки кода TODO |
+| `HLSLMaterial` | Win, Linux, Mac | кастомные HLSL-ноды | **build** только `HLSLMaterialRuntime`, редакторный модуль не нужен. Шейдеры этих нод упираются в проблему Metal-шейдеров (см. BUILD.md) | скрипт готов |
+| `MfMedia` | Xbox, HoloLens, Win | видео через Media Foundation | **swap → `AvfMedia`** (движковый, iOS/Mac). Включён в uproject только для iOS. `MfMedia` в `-DisablePlugins` | сделано в uproject |
+| `WebBrowserWidget` (CEF на ПК) | iOS есть | встроенный браузер | **swap → WKWebView**: на iOS движок сам рисует `WebBrowserWidget` через `WKWebView`, CEF там не используется. Проверить, что игра не зовёт CEF-специфичное | ничего менять не надо, проверить на устройстве |
+| `EasyWebsockets` | Win | websockets | **swap → встроенный модуль `WebSockets`** (есть iOS): заглушка-модуль `/Script/EasyWebsockets` поверх `IWebSocket`, если BP им пользуются. Сейчас **disable**, как в Android-порте | TODO заглушка |
+| `SteamAudio` (Valve) | Win, Android | пространственный звук | **disable/stub**: встроенный спатиализатор UE. iOS-бинарников Steam Audio под UE 4.27 я не проверял | в `-DisablePlugins` |
+| `MSC_Record` | Win | запись видео (ffmpeg, `MSC_Merger.exe`) | **disable/stub**: в репо уже есть свой модуль `Source/MSC_Record` с теми же классами, запись выключена. Позже, если нужно: ReplayKit / `AVAssetWriter` | модуль в репо, на iOS не собирался |
+| `WindowsDialogBox` | Win | нативные диалоги Windows | **disable/stub**, при необходимости `UIAlertController` | в `-DisablePlugins` |
+| `NativeFunctionLibrary` | Win | нативные BP-функции | свой модуль `Source/NativeFunctionLibrary` (как в Android-порте), маркетплейсный плагин выключен | модуль в репо |
+| `VehicleSystemPlugin` | Win, Android, Linux, Mac, консоли | транспорт | **disable**, как в Android-порте. Код кроссплатформенный, если машины в игре на нём: добавить `IOS` и собрать | в `-DisablePlugins` |
+| `DriftIslandPlugin` | Win | маркетплейсный | **disable** | в `-DisablePlugins` |
+| `MeshOpsPlugin` | Win | операции с мешами | **disable**, при ошибках загрузки BP заглушка | добавлен в `-DisablePlugins` |
+| `ElectronicNodes` | только редактор | раскладка нод | не нужен в рантайме | в `-DisablePlugins` |
+
+## Другие плагины из `src/VotV.uproject`, которых нет в репо
+
+`RHIManager`, `HLSLMaterialRuntime`, `LowEntryEncryption`, `LowEntryExtendedStandardLibrary`, `RuntimeAudioImporter`, `RuntimeFilesDownloader`, `RealTimeImport`, `JSONParser`, `BlueprintFileUtils`, `SortPlugin`, `VictoryBPLibrary`, `FileSDK` и `VotV`. Их нужно положить в `src/Plugins/` из своих источников. `RHIManager` знает только DX11/DX12/Vulkan (`EGraphicsRHI`), на iOS ему нужна ветка «Metal или ничего не делать». `VotV` — блокер №0 (`src/PluginPlaceholders/VotV/README.md`).

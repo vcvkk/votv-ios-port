@@ -1,0 +1,18 @@
+{
+	"FileVersion": 3,
+	"Version": 0,
+	"VersionName": "0.0.0-placeholder",
+	"FriendlyName": "VotV (PLACEHOLDER, blocker #0)",
+	"Description": "Compile-only stand-in for the missing native game module /Script/VotV. It provides NO game code: cooked Blueprints from the PC pak will fail to load until the real module exists. See README.md.",
+	"Category": "Game",
+	"CreatedBy": "votv-ios-port",
+	"CanContainContent": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "VotV",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

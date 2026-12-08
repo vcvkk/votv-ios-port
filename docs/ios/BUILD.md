@@ -1,0 +1,103 @@
+# Сборка iOS-ветки VotV (каркас)
+
+**Статус: каркас (этапы 0–1 плана).** Ничего из этого ещё не собиралось и не запускалось. Игра не пойдёт дальше `preLoad`, пока нет нативного модуля `/Script/VotV` (блокер №0) и Metal-шейдеров для материалов игры.
+
+**BYOA.** В репозиторий, в Actions и в ipa не попадает ни `VotV-WindowsNoEditor.pak`, ни любой другой контент игры. Игрок ставит свою бесплатную копию ПК-версии с itch.io и импортирует pak через «Файлы».
+
+## Что в ветке
+
+| Файл | Зачем |
+|---|---|
+| `src/Source/VotV.Target.cs` | iOS-ветка; `VotV_Coop` не собирается под iOS (его зависимости есть только под Android) |
+| `src/Source/VotV_Mobile/VotV_Mobile.Build.cs` | iOS-ветка: `UIKit`, `UniformTypeIdentifiers`, `NavigationSystem` |
+| `src/Source/VotV_Mobile/IOS/VotVIOSDocumentPicker.h/.mm` | заглушка импорта pak через `UIDocumentPickerViewController` вместо Android SAF (TODO в файле) |
+| `src/VotV.uproject` | `VotV_Coop` с `BlacklistPlatforms: IOS`, `AvfMedia` только для iOS |
+| `src/Config/DefaultEngine.ini` | секция `IOSRuntimeSettings`: MetalMRT, iOS 14+, «Файлы», без bitcode, bundle `com.vcvkk.votv`, доп. ключи Info.plist |
+| `src/Config/IOS/IOS{Engine,Game,Input,DeviceProfiles}.ini` | cvar'ы из Android-конфига без Vulkan, пул текстур, упаковка Metal, ввод |
+| `src/Build/IOS/VotV.entitlements` | `increased-memory-limit` + `extended-virtual-addressing` |
+| `src/PluginPlaceholders/VotV/` | заглушка блокера №0 и список того, что нужно восстановить |
+| `scripts/ios/UE4CommandLine.txt` | командная строка для iOS: `-DisablePlugins` как у Android, без `-vulkan` |
+| `tools/ios/patch_uplugins_for_ios.py` | добавляет `IOS` в allow-list плагинов, которые собираем под iOS |
+| `tools/ios/check_ios_skeleton.py` | проверки для CI (BYOA, JSON, plist) |
+| `docs/ios/PLUGINS-iOS.md` | решение по 13 плагинам без iOS |
+| `.github/workflows/ios-build.yml` | тестовые сборки в GitHub Actions (ниже) |
+
+## Сборка на хакинтоше
+
+1. **Движок.** UE 4.27.2 из исходников (GitHub Epic, нужен привязанный аккаунт Epic). Лаунчерная сборка не подойдёт, если придётся патчить `MetalRHI`/`MetalShaderFormat`.
+   ```bash
+   ./Setup.command && ./GenerateProjectFiles.command
+   ```
+2. **Xcode.** Официально для 4.27: Xcode 12.5–13.x (macOS 11.3–12.x). На macOS 14+ Xcode 13 не запускается: либо отдельный том с Monterey, либо Xcode 14/15 и правки UBT в движке (`IOSToolChain.cs`: флаги и `-Wno-…` для новых ворнингов clang, deployment target ≥ 12). Ждать ошибок в `Engine/Source/Runtime/Apple` на новых SDK.
+3. **Проверка тулчейна:** пустой C++-проект 4.27 → `BuildCookRun -platform=IOS` → ipa → Feather → запускается.
+4. **Плагины.** Положить в `src/Plugins/` свои копии (список в `PLUGINS-iOS.md`), затем:
+   ```bash
+   python3 tools/ios/patch_uplugins_for_ios.py --apply src/Plugins
+   ```
+   Без настоящего `Plugins/VotV` можно проверить только компиляцию: `cp -R src/PluginPlaceholders/VotV src/Plugins/VotV`.
+5. **Компиляция:**
+   ```bash
+   "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS Development -project="$PWD/src/VotV.uproject" -SkipDeploy
+   ```
+6. **Пакет (после блокера №0):**
+   ```bash
+   "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" BuildCookRun -project="$PWD/src/VotV.uproject" -platform=IOS \
+     -clientconfig=Development -build -cook -stage -package -pak \
+     -cmdline="$(cut -d' ' -f2- scripts/ios/UE4CommandLine.txt)"
+   ```
+   Без `-distribution`. Нужен dev-сертификат и профиль (`bAutomaticSigning=False` в `DefaultEngine.ini`), потом переподпись в Feather.
+7. **Энтайтлменты.** Проверить: `codesign -d --entitlements - VotV.app`. Если UBT не подхватил `src/Build/IOS/VotV.entitlements`, добавить при переподписи (Feather, ldid). `increased-memory-limit` работает только с профилем, где эта возможность включена у App ID. С бесплатным или чужим сертификатом её может вырезать: смотреть `os_proc_available_memory()` в логе.
+
+Флаги командной строки UBT/UAT выше взяты по документации 4.27 и на этом проекте не проверялись.
+
+## Pak: v11 и UnrealPak
+
+- PC-pak 0.10.0_2: версия 11 (формат UE 4.27), индекс не зашифрован, без сжатия. Движок 4.27 на iOS монтирует его как есть.
+- Куда кладётся: `Documents/…/Saved/Paks/` (`FPaths::ProjectSavedDir()/Paks`), движок монтирует его на старте. Импорт делает `VotVIOSDocumentPicker.mm` (пока заглушка).
+- Наши патч-паки собирать только `UnrealPak` от того же 4.27 (он пишет v11), с суффиксом `_P` и путями `/Game/...` как в оригинале, чтобы они перекрывали оригинальные ассеты.
+- В патч-паки идёт только перекук наших правок и замен, без копии ассетов игры.
+
+## Шейдеры: главный риск
+
+В pak игры есть шейдерные архивы только `PCD3D_SM5`, `PCD3D_ES31` и `SF_VULKAN_SM5`. Metal-шейдеров нет, а граф материалов при куке вырезается. Путь A (кук из исходного проекта разработчика) закрыт: ты решил не просить исходники. Остаются:
+
+**Путь B (основной): SPIR-V → Metal через SPIRV-Cross.** Недели–месяцы работы, высокий риск.
+1. Из `ShaderArchive-*-SF_VULKAN_SM5.ushaderbytecode` своей копии игры достать SPIR-V каждого шейдера (формат `FShaderCodeArchive` 4.27).
+2. SPIRV-Cross → MSL → `metallib` (тот же путь, что у MoltenVK).
+3. Собрать свой шейдерный архив `SF_METAL_MRT` с теми же хешами шейдер-карт и написать сопоставление раскладки ресурсов Vulkan (`FVulkanShaderHeader`, descriptor sets) с тем, что ждёт `MetalRHI` (`FMetalCodeHeader`, слоты буферов/текстур/сэмплеров). По сути своя часть MoltenVK внутри UE.
+4. Отдельно отвалятся шейдеры с тем, чего нет в Metal: геометрические шейдеры, тесселяция, dual-source blend.
+5. BYOA: конвертер — наш код. Сконвертированные шейдеры генерируются из копии игрока (на маке при подготовке или на устройстве при первом запуске с кешем) и в ipa/релизы не кладутся.
+
+**Путь C (запасной, вместе с B): свои материалы.** Что не конвертируется, заменить простыми своими материалами (как Android-порт делает с небом и водой), перекукать их под `SF_METAL_MRT`/ASTC в отдельном проекте (аналог `RenderHost`) и положить в патч-пак. Часть материалов будет выглядеть иначе, чем на ПК.
+
+## GitHub Actions
+
+`.github/workflows/ios-build.yml`:
+
+- **`checks`** (каждый push/PR, Ubuntu): BYOA-проверка, JSON/plist/ini. Реально проходит уже сейчас.
+- **`ios-build`** (только вручную: Actions → iOS test build → Run workflow, macOS): компиляция iOS-таргета, по желанию пакет ipa. Без настройки остановится на шаге «Locate Unreal Engine 4.27» с понятной ошибкой.
+
+Что нужно добавить в репо (Settings → Secrets and variables → Actions). Ничего из этого я не добавлял:
+
+| Имя | Тип | Что |
+|---|---|---|
+| `IOS_RUNNER_LABELS` | variable | метки раннера, например `["self-hosted","macOS"]` для хакинтоша. По умолчанию `["macos-14"]` |
+| `UE_ROOT` | variable | путь к UE 4.27 на self-hosted раннере |
+| `UE427_ENGINE_ARCHIVE_URL` | secret | вместо `UE_ROOT`: приватная временная ссылка на архив твоей сборки движка |
+| `VOTV_PLUGINS_ARCHIVE_URL` | secret | приватная ссылка на архив сторонних плагинов (папки плагинов в корне) |
+| `IOS_CERT_P12_BASE64` | secret | base64 сертификата с ключом (.p12) |
+| `IOS_CERT_PASSWORD` | secret | пароль .p12 |
+| `IOS_PROVISION_PROFILE_BASE64` | secret | base64 профиля .mobileprovision |
+
+Реалистичный вариант — self-hosted раннер на хакинтоше: у раннеров GitHub на macOS меньше места, чем занимает UE 4.27, и Xcode новее, чем 4.27 поддерживает. Движок и плагины по EULA/лицензиям не выкладывать публично, только приватные ссылки.
+
+Шаг пакета помечен `continue-on-error` и **ожидаемо падает**, пока нет блокера №0. Без секретов подписи он пропускается. Ipa хранится как артефакт 3 дня. У кода автора Android-порта нет лицензии (`DISCLAIMER.md`), так что публиковать iOS-сборки на его коде можно только с его согласия.
+
+## Что ещё блокирует запуск игры
+
+1. **Блокер №0:** нет `/Script/VotV` (`src/PluginPlaceholders/VotV/Source/VotV/Public/VotVBlocker0.h`).
+2. **Metal-шейдеры** для материалов игры: путь B/C выше.
+3. **Сторонние плагины** не в репо, `VictoryBPLibrary`/`FileSDK` нужно доработать под iOS руками.
+4. **Платформенная обвязка:** импорт pak — заглушка; `idleTimerDisabled`, `os_log`, диагностика памяти, watchdog под iOS не написаны.
+5. **Кооп** выключен под iOS (нет iOS-сборок protobuf/GameNetworkingSockets).
+6. **Версия игры:** нативы и патч-паки Android-порта восстановлены под 0.9.0-n, цель — 0.10.0_2.

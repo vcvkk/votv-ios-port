@@ -52,3 +52,16 @@ __pycache__/
 /src/Content/
 /src/Plugins/
 # Gitignore cannot filter by size. scripts/check_repository.ps1 enforces 10 MiB.
+# iOS port: keep the hand-written iOS build files (entitlements), still ignore everything else under Build/.
+!/src/Build/
+/src/Build/*
+!/src/Build/IOS/
+/src/Build/IOS/*
+!/src/Build/IOS/VotV.entitlements
+# iOS signing material never goes into git (add it as GitHub Actions secrets instead).
+*.mobileprovision
+*.cer
+*.ipa
+*.dSYM/
+*.utoc
+*.ucas
