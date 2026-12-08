@@ -2,11 +2,11 @@
 # (disk, CPU, RAM, Xcode). Touches no game data and no engine source.
 name: macOS runner survey
 
+# Result on 2026-12-08: macos-15 and macos-15-intel start; macos-14 is refused ("configuration not
+# supported"); *-large fail on billing (paid runners); macos-latest, macos-26, macos-13, macos-latest-xlarge
+# stayed queued. See docs/ios/IPA-ACTIONS.md.
 on:
   workflow_dispatch:
-  push:
-    branches: ["claude/**"]
-    paths: [".github/workflows/runner-survey.yml"]
 
 permissions:
   contents: read
