@@ -70,7 +70,9 @@ UE 4.27 на iOS рисует только через Metal. В pak игры 0.1
   таблице движок должен заполнить `FMetalCodeHeader` и привязку параметров (шаг 5).
 
 Результат на 0.10.0_2: 14 120 из 14 148 шейдеров переведены с этой раскладкой. Не переводятся те же
-28 геометрических.
+28 геометрических. Texel-буфер с атомиками получает индекс, свободный и среди текстур, и среди буферов
+(см. «Компилятор Metal» ниже); в режиме argument buffers индексы — это `[[id(n)]]`, одна
+последовательность на descriptor set.
 
 **Лимиты Metal на iOS** (на стадию, без argument buffers): 31 буфер, 31 текстура, 16 сэмплеров.
 В вершинном шейдере часть буферов занимают вершинные потоки (по умолчанию инструмент оставляет 8).
@@ -96,11 +98,48 @@ TODO(verify): что MetalRHI 4.27 для iOS сам выбирает этот �
 шейдера для `SF_METAL_MRT`); если нет, это правка конфига или движка, а не материалов.
 2 шейдер-карты содержат только GS: их точечные тени в один проход на iOS не заработают без замены.
 
+## Компилятор Metal (шаг 3), 8 декабря 2026
+
+Прогон на своей копии 0.10.0_2 компилятором Apple из «Metal Developer Tools for Windows»
+(`Apple metal version 32023.850`) под Wine 9.0 на Linux, флаги `-std=ios-metal2.1 -mios-version-min=13.0`,
+только `-c` в `.air` (без линковки в `metallib`). Установщик проверен: подпись Apple Inc.
+Сам компилятор и его вывод в репозиторий не кладутся.
+
+| Архив | .metal | Собрались | Не собрались |
+|---|---:|---:|---:|
+| Global | 1868 | 1865 | 3 GS |
+| VotV | 12252 | 12235 | 17 GS |
+
+Все 14 100 VS, PS и CS собираются. Не собираются только геометрические шейдеры, которые SPIRV-Cross
+формально перевёл (`unknown type name`): в Metal их нет, и по разделу выше они не нужны.
+
+Первый прогон нашёл две ошибки в `metal_remap.py`, обе исправлены:
+
+- **Атомики в texel-буфере** (`cannot reserve 'buffer' resource location`, 13 шейдеров Global:
+  отсечение объектов для distance field теней). До MSL 3.1 SPIRV-Cross привязывает к такому
+  `RWBuffer` ещё и `device atomic_uint*` в таблице буферов с тем же индексом, что у текстуры. Теперь
+  этому ресурсу достаётся индекс, свободный в обеих таблицах (`"atomic_buffer_alias": true` в layout.json).
+- **Argument buffers** (`cannot assign resource locations`, 21 шейдер ландшафта): в одном argument
+  buffer у всех членов общее пространство `[[id(n)]]`, а индексы шли по отдельным таблицам. Теперь в
+  этом режиме ресурсы нумеруются одной последовательностью на descriptor set, и в layout.json это id.
+  Все 21 собираются. Компилятор их принимает, но больше 31 текстуры на стадию во время работы — это
+  Tier 2 (A13+), TODO(verify) на устройстве.
+
+Компилятор под Wine: нужен `XDG_RUNTIME_DIR` на существующую папку (иначе wineserver падает с
+`free(): invalid pointer`), строки `Rename failed` безвредны, `.air` пишется.
+
+```
+XDG_RUNTIME_DIR=/run/user/0 WINEPREFIX=~/wine-metal python3 -I tools/shaders/metal_compile_check.py work/msl \
+    --compiler "wine64 '/путь/к/Metal Developer Tools/bin/metal.exe'" --list-failed work/failed.tsv
+```
+
+`--list-failed` пишет пути упавших файлов и первую ошибку (держать локально).
+
 ## Что дальше
 
-1. Шаги 1–2 и часть шага 4 сделаны (выше). Пункт 1 повторяется на каждой новой версии игры.
-2. Шаг 3 на маке: собрать MSL в `metallib` (`xcrun -sdk iphoneos metal`) и записать, что отверг
-   компилятор Metal.
+1. Шаги 1–3 и часть шага 4 сделаны (выше). Пункт 1 повторяется на каждой новой версии игры.
+2. Шаг 3, остаток: линковка в `metallib` и проверка на устройстве (особенно 21 шейдер с argument
+   buffers).
 3. Шаг 4, часть с движком: из `layout.json` заполнить `FMetalCodeHeader` (нужны исходники UE 4.27, их
    здесь нет).
 4. Шаг 5: архив `SF_METAL_MRT` с теми же хешами и привязка параметров в шейдер-картах.
@@ -116,7 +155,8 @@ TODO(verify): что MetalRHI 4.27 для iOS сам выбирает этот �
 # 2. SPIR-V, затем MSL с раскладкой Metal
 python3 -I tools/shaders/shader_archive.py spirv work/arch/ShaderArchive-VotV-SF_VULKAN_SM5.ushaderbytecode work/spv
 python3 -I tools/shaders/metal_remap.py work/spv work/msl --argument-buffers-over-limit
-# 3. Компилятор Metal (нужен Xcode), в выводе только счётчики и тексты ошибок без исходника
+# 3. Компилятор Metal (Xcode, или metal.exe из Metal Developer Tools for Windows через --compiler),
+#    в выводе только счётчики и тексты ошибок без исходника
 python3 -I tools/shaders/metal_compile_check.py work/msl
 ```
 
