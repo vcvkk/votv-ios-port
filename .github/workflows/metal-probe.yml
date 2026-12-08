@@ -70,7 +70,7 @@ jobs:
           set -euo pipefail
           git clone -q --depth 1 --branch 2021-01-15 https://github.com/KhronosGroup/SPIRV-Cross.git deps/SPIRV-Cross
           git clone -q --depth 1 --branch v1.10.0 https://github.com/lz4/lz4.git deps/lz4
-          make -j"$(nproc)" FINALPACKAGE=1 messages=yes 2>&1 | tail -60
+          make -j"$(nproc)" FINALPACKAGE=1 2>&1 | grep -v "^\s*$" | tail -80
           ./make_ipa.sh "$RUNNER_TEMP/out"
           unzip -l "$RUNNER_TEMP/out/VotVMetalProbe-unsigned.ipa"
       - uses: actions/upload-artifact@v4

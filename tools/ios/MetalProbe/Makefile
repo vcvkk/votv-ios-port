@@ -14,7 +14,7 @@ VotVMetalProbe_FILES = main.mm probe_core.cpp deps/lz4/lib/lz4.c \
 	$(SPVC)/spirv_cross.cpp $(SPVC)/spirv_parser.cpp $(SPVC)/spirv_cross_parsed_ir.cpp \
 	$(SPVC)/spirv_cfg.cpp $(SPVC)/spirv_glsl.cpp $(SPVC)/spirv_msl.cpp
 VotVMetalProbe_FRAMEWORKS = UIKit Foundation Metal UniformTypeIdentifiers
-VotVMetalProbe_CFLAGS = -fobjc-arc -I$(SPVC) -Ideps/lz4/lib -O2 -Wno-unused-variable -Wno-unused-function
+VotVMetalProbe_CFLAGS = -fobjc-arc -I$(SPVC) -Ideps/lz4/lib -O2 -Wno-error -Wno-deprecated-declarations -Wno-unused-variable -Wno-unused-function
 VotVMetalProbe_CCFLAGS = -std=c++17 -fexceptions
 
 include $(THEOS_MAKE_PATH)/application.mk
