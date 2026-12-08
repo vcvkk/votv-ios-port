@@ -17,8 +17,11 @@
 #         repo variable IOS_RUNNER_LABELS = ["self-hosted","macOS"]   and   UE_ROOT = /path/to/UnrealEngine
 #     - or secret UE427_ENGINE_ARCHIVE_URL: a private, time-limited link to YOUR OWN prebuilt engine archive
 #       (.tar.gz/.tar.zst/.zip with Engine/ at the top). Never a public mirror: engine source is under Epic's EULA.
-#       GitHub-hosted macOS runners have far less disk than a full UE 4.27 install and newer Xcode than 4.27
-#       supports (12.5-13.x), so expect disk or UBT/clang errors there; the self-hosted runner is the realistic path.
+#       Default runner is GitHub's macos-15-intel (checked 2026-12-08: x86_64, 4 CPU, 15 GB RAM, ~108 GB free,
+#       Xcode 16.0-16.4 and 26.x). Intel fits UE 4.27, whose Mac tools are x86_64. macos-15 (arm64) also starts
+#       but has ~44 GB free; macos-14 is refused ("configuration not supported"), *-large needs paid billing.
+#       Both hosted images only have Xcode 16+, newer than 4.27 supports (12.5-13.x): expect UBT/clang
+#       version errors there until the engine is patched; a self-hosted Mac with Xcode 13 avoids that.
 #   Third-party plugins (src/Plugins is git-ignored): secret VOTV_PLUGINS_ARCHIVE_URL, a private link to an
 #     archive whose top level is the plugin folders (FileSDK/, VictoryBPLibrary/, RHIManager/, ...).
 #     On a self-hosted runner you can instead keep them in the checkout's src/Plugins and skip the secret.
@@ -79,7 +82,7 @@ jobs:
     name: UE 4.27 iOS build
     if: github.event_name == 'workflow_dispatch'
     needs: checks
-    runs-on: ${{ fromJSON(vars.IOS_RUNNER_LABELS || '["macos-14"]') }}
+    runs-on: ${{ fromJSON(vars.IOS_RUNNER_LABELS || '["macos-15-intel"]') }}
     timeout-minutes: 360
     env:
       CONFIG: ${{ inputs.configuration }}
