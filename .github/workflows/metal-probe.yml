@@ -1,0 +1,81 @@
+# Unsigned test app that converts the player's own Vulkan shaders to Metal ON THE DEVICE and asks the
+# GPU driver to build them (tools/ios/MetalProbe). Sideload the .ipa with Feather, pick your own
+# VotV-WindowsNoEditor.pak in Files, share the log.
+#
+# BYOA: this workflow never touches the game. The .ipa holds only this repo's code plus SPIRV-Cross and
+# lz4 (fetched at pinned tags, licenses inside the app); shaders are made on the device from the pak
+# the player picks and are never stored in the app, the repo or an artifact.
+name: Metal probe app
+
+on:
+  push:
+    branches: ["claude/**", "ios/**"]
+    paths: ["tools/ios/MetalProbe/**", ".github/workflows/metal-probe.yml"]
+  pull_request:
+    paths: ["tools/ios/MetalProbe/**", ".github/workflows/metal-probe.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-linux:
+    name: Probe core builds on Linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build probe_cli (same core as the app)
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch 2021-01-15 https://github.com/KhronosGroup/SPIRV-Cross.git "$RUNNER_TEMP/SPIRV-Cross"
+          git clone -q --depth 1 --branch v1.10.0 https://github.com/lz4/lz4.git "$RUNNER_TEMP/lz4"
+          x="$RUNNER_TEMP/SPIRV-Cross"
+          gcc -O2 -c "$RUNNER_TEMP/lz4/lib/lz4.c" -o "$RUNNER_TEMP/lz4.o"
+          g++ -std=c++17 -O1 -Wall -I"$x" -I"$RUNNER_TEMP/lz4/lib" tools/ios/MetalProbe/probe_core.cpp tools/ios/MetalProbe/probe_cli.cpp \
+            "$x/spirv_cross.cpp" "$x/spirv_parser.cpp" "$x/spirv_cross_parsed_ir.cpp" "$x/spirv_cfg.cpp" "$x/spirv_glsl.cpp" "$x/spirv_msl.cpp" \
+            "$RUNNER_TEMP/lz4.o" -o "$RUNNER_TEMP/probe_cli"
+          "$RUNNER_TEMP/probe_cli" || test $? -eq 2
+
+  ipa:
+    # GitHub-hosted macOS runners are not available to this repository ("configuration not supported"),
+    # so the app is built on Linux with Theos (iOS toolchain + SDK). build_ipa.sh does the same on a Mac.
+    name: Unsigned .ipa (Linux, Theos)
+    runs-on: ubuntu-latest
+    env:
+      THEOS: ${{ github.workspace }}/../theos
+    steps:
+      - uses: actions/checkout@v4
+      - name: Theos, iOS toolchain, SDK, ldid
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential fakeroot rsync zip perl libplist-utils >/dev/null
+          git clone -q --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          mkdir -p "$THEOS/toolchain"
+          curl -fsSL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJ -C "$THEOS/toolchain"
+          ls "$THEOS/toolchain" "$THEOS/toolchain/linux/iphone/bin" | head -40
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$RUNNER_TEMP/sdks"
+          git -C "$RUNNER_TEMP/sdks" ls-tree --name-only HEAD | grep -i iphoneos
+          sdk=$(git -C "$RUNNER_TEMP/sdks" ls-tree --name-only HEAD | grep -E '^iPhoneOS1[4-9][0-9.]*\.sdk$' | sort -V | tail -1)
+          (cd "$RUNNER_TEMP/sdks" && git sparse-checkout set "$sdk")
+          mkdir -p "$THEOS/sdks" && mv "$RUNNER_TEMP/sdks/$sdk" "$THEOS/sdks/"
+          echo "SDK: $sdk"
+          if ! command -v ldid >/dev/null && [ ! -x "$THEOS/toolchain/linux/iphone/bin/ldid" ]; then
+            curl -fsSL -o "$THEOS/toolchain/linux/iphone/bin/ldid" https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64
+            chmod +x "$THEOS/toolchain/linux/iphone/bin/ldid"
+          fi
+      - name: Build
+        working-directory: tools/ios/MetalProbe
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 --branch 2021-01-15 https://github.com/KhronosGroup/SPIRV-Cross.git deps/SPIRV-Cross
+          git clone -q --depth 1 --branch v1.10.0 https://github.com/lz4/lz4.git deps/lz4
+          make -j"$(nproc)" FINALPACKAGE=1 2>&1 | grep -v "^\s*$" | tail -80
+          ./make_ipa.sh "$RUNNER_TEMP/out"
+          unzip -l "$RUNNER_TEMP/out/VotVMetalProbe-unsigned.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VotVMetalProbe-unsigned-ipa
+          path: ${{ runner.temp }}/out/VotVMetalProbe-unsigned.ipa
+          retention-days: 30
+          if-no-files-found: error

@@ -68,3 +68,8 @@ __pycache__/
 *.dSYM/
 *.utoc
 *.ucas
+
+# MetalProbe build outputs and fetched third-party sources
+tools/ios/MetalProbe/deps/
+tools/ios/MetalProbe/.theos/
+tools/ios/MetalProbe/packages/

@@ -1,0 +1,336 @@
+// VotV Metal probe for iOS: pick your own VotV-WindowsNoEditor.pak in Files, and the app converts the
+// game's Vulkan shaders to Metal on this device and asks the GPU driver to build them.
+//
+// For every shader (geometry shaders are skipped: Metal has none and the port does not use them):
+//   1. SPIR-V -> MSL with the port's Metal layout (probe_core.cpp, same rules as tools/shaders/*.py),
+//   2. MTLDevice newLibraryWithSource (front end),
+//   3. a pipeline state (driver back end): compute pipeline for CS; render pipeline for VS with a
+//      trivial fragment function; render pipeline for PS with a generated vertex function that writes
+//      the PS inputs, colour formats taken from the PS outputs.
+// The log keeps only counts and compiler messages with source text, names and numbers stripped, so it
+// can be shared. Nothing from the pak is stored; the pak is read in place and never copied.
+#import <Metal/Metal.h>
+#import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/utsname.h>
+#include <unistd.h>
+
+#include <map>
+#include <regex>
+#include <sstream>
+#include <string>
+
+#include "probe_core.h"
+
+static std::string Sanitize(const std::string& msg) {
+    static const std::regex quoted("'[^']*'");
+    static const std::regex digits("[0-9]+");
+    return std::regex_replace(std::regex_replace(msg, quoted, "'…'"), digits, "N");
+}
+
+// First compiler error line of an NSError, without file names or source.
+static std::string FirstError(NSError* err) {
+    if (!err) return "unknown error";
+    std::string text = err.localizedDescription.UTF8String ?: "";
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        size_t p = line.find("error: ");
+        if (p != std::string::npos) return Sanitize(line.substr(p + 7));
+    }
+    std::getline(std::istringstream(text), line);
+    return Sanitize(line.substr(0, 160));
+}
+
+// Member lines of `struct <name> { ... };` in SPIRV-Cross output.
+static std::vector<std::string> StructMembers(const std::string& msl, const std::string& name) {
+    std::vector<std::string> out;
+    size_t s = msl.find("struct " + name + "\n");
+    if (s == std::string::npos) return out;
+    size_t a = msl.find('{', s), b = msl.find("};", s);
+    if (a == std::string::npos || b == std::string::npos) return out;
+    std::istringstream body(msl.substr(a + 1, b - a - 1));
+    std::string line;
+    while (std::getline(body, line))
+        if (line.find(';') != std::string::npos) out.push_back(line);
+    return out;
+}
+
+// A vertex function whose outputs match the fragment shader's [[stage_in]] struct (zeros everywhere).
+static std::string StubVertexFor(const std::string& ps_msl, const std::string& ps_entry) {
+    std::ostringstream o;
+    o << "#include <metal_stdlib>\nusing namespace metal;\nstruct probe_vs_out {\n    float4 probe_pos [[position]];\n";
+    static const std::regex user_attr("\\[\\[\\s*(user\\([^)]*\\))[^\\]]*\\]\\]");
+    for (const std::string& line : StructMembers(ps_msl, ps_entry + "_in")) {
+        std::smatch m;
+        if (!std::regex_search(line, m, user_attr)) continue;  // builtins such as [[position]] come from the rasterizer
+        std::string decl = line.substr(0, size_t(m.position(0)));
+        o << decl << "[[" << m[1].str() << "]];\n";
+    }
+    o << "};\nvertex probe_vs_out probe_vs() { probe_vs_out o = {}; return o; }\n";
+    return o.str();
+}
+
+static MTLVertexFormat VertexFormatFor(MTLDataType t) {
+    switch (t) {
+        case MTLDataTypeFloat: return MTLVertexFormatFloat;
+        case MTLDataTypeFloat2: return MTLVertexFormatFloat2;
+        case MTLDataTypeFloat3: return MTLVertexFormatFloat3;
+        case MTLDataTypeHalf: return MTLVertexFormatHalf;
+        case MTLDataTypeHalf2: return MTLVertexFormatHalf2;
+        case MTLDataTypeHalf3: return MTLVertexFormatHalf3;
+        case MTLDataTypeHalf4: return MTLVertexFormatHalf4;
+        case MTLDataTypeInt: return MTLVertexFormatInt;
+        case MTLDataTypeInt2: return MTLVertexFormatInt2;
+        case MTLDataTypeInt3: return MTLVertexFormatInt3;
+        case MTLDataTypeInt4: return MTLVertexFormatInt4;
+        case MTLDataTypeUInt: return MTLVertexFormatUInt;
+        case MTLDataTypeUInt2: return MTLVertexFormatUInt2;
+        case MTLDataTypeUInt3: return MTLVertexFormatUInt3;
+        case MTLDataTypeUInt4: return MTLVertexFormatUInt4;
+        default: return MTLVertexFormatFloat4;
+    }
+}
+
+@interface ProbeController : UIViewController <UIDocumentPickerDelegate>
+@property(nonatomic, strong) UITextView* logView;
+@property(nonatomic, strong) UIButton* pickButton;
+@property(nonatomic, strong) UIButton* shareButton;
+@property(nonatomic, strong) NSMutableString* log;
+@property(nonatomic, strong) NSURL* logURL;
+@end
+
+@implementation ProbeController
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.log = [NSMutableString string];
+    NSURL* docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    self.logURL = [docs URLByAppendingPathComponent:@"metal-probe-log.txt"];
+
+    self.pickButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.pickButton setTitle:@"Выбрать VotV-WindowsNoEditor.pak" forState:UIControlStateNormal];
+    [self.pickButton addTarget:self action:@selector(pick) forControlEvents:UIControlEventTouchUpInside];
+    self.shareButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.shareButton setTitle:@"Поделиться логом" forState:UIControlStateNormal];
+    [self.shareButton addTarget:self action:@selector(share) forControlEvents:UIControlEventTouchUpInside];
+    self.logView = [[UITextView alloc] init];
+    self.logView.editable = NO;
+    self.logView.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+
+    UIStackView* buttons = [[UIStackView alloc] initWithArrangedSubviews:@[ self.pickButton, self.shareButton ]];
+    buttons.axis = UILayoutConstraintAxisHorizontal;
+    buttons.distribution = UIStackViewDistributionFillEqually;
+    UIStackView* stack = [[UIStackView alloc] initWithArrangedSubviews:@[ buttons, self.logView ]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 8;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:stack];
+    UILayoutGuide* g = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:g.topAnchor constant:8],
+        [stack.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-8],
+        [stack.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:8],
+        [stack.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-8],
+    ]];
+    [self append:@"VotV Metal probe. Выбери свой VotV-WindowsNoEditor.pak (0.10.x) в «Файлах»: он читается на месте, не копируется.\n"];
+    [self deviceInfo];
+}
+
+- (void)append:(NSString*)text {
+    void (^ui)(void) = ^{
+        [self.log appendString:text];
+        self.logView.text = self.log;
+        [self.logView scrollRangeToVisible:NSMakeRange(self.log.length ? self.log.length - 1 : 0, 1)];
+        [self.log writeToURL:self.logURL atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    };
+    if (NSThread.isMainThread) ui(); else dispatch_async(dispatch_get_main_queue(), ui);
+}
+
+- (void)deviceInfo {
+    struct utsname u;
+    uname(&u);
+    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+    NSMutableString* s = [NSMutableString string];
+    [s appendFormat:@"Устройство %s, iOS %@\nGPU %@\n", u.machine, UIDevice.currentDevice.systemVersion, dev.name];
+    // No @available here or below: the Linux Theos toolchain has no __isOSVersionAtLeast to link against.
+    int best = 0;  // supportsFamily is iOS 13+, the app needs iOS 14
+    for (int f = 1; f <= 9; f++)
+        if ([dev supportsFamily:(MTLGPUFamily)(MTLGPUFamilyApple1 + f - 1)]) best = f;
+    [s appendFormat:@"MTLGPUFamilyApple%d (A13 = Apple6)\n", best];
+    [s appendFormat:@"Argument buffers tier %d (больше 31 текстуры нужен Tier 2)\n", dev.argumentBuffersSupport == MTLArgumentBuffersTier2 ? 2 : 1];
+    // The PC pak's textures are BC (DXT). Without hardware BC they must be transcoded for iOS.
+    NSString* bc = @"нет данных (iOS < 16.4)";
+    SEL bcSel = NSSelectorFromString(@"supportsBCTextureCompression");  // iOS 16.4+
+    if ([(NSObject*)dev respondsToSelector:bcSel])
+        bc = ((BOOL (*)(id, SEL))[(NSObject*)dev methodForSelector:bcSel])(dev, bcSel) ? @"да" : @"нет";
+    [s appendFormat:@"Текстуры BC (как в pak для ПК): %@\n\n", bc];
+    [self append:s];
+}
+
+- (void)pick {
+    UIDocumentPickerViewController* p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeItem ] asCopy:NO];
+    p.delegate = self;
+    p.allowsMultipleSelection = NO;
+    [self presentViewController:p animated:YES completion:nil];
+}
+
+- (void)share {
+    UIActivityViewController* a = [[UIActivityViewController alloc] initWithActivityItems:@[ self.logURL ] applicationActivities:nil];
+    a.popoverPresentationController.sourceView = self.shareButton;
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController*)controller didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+    NSURL* url = urls.firstObject;
+    if (!url) return;
+    self.pickButton.enabled = NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL scoped = [url startAccessingSecurityScopedResource];
+        [self runOn:url];
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        dispatch_async(dispatch_get_main_queue(), ^{ self.pickButton.enabled = YES; });
+    });
+}
+
+- (void)runOn:(NSURL*)url {
+    int fd = open(url.fileSystemRepresentation, O_RDONLY);
+    if (fd < 0) { [self append:@"Не удалось открыть файл.\n"]; return; }
+    struct stat st;
+    fstat(fd, &st);
+    id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+    MTLCompileOptions* copts = [MTLCompileOptions new];
+    copts.languageVersion = MTLLanguageVersion2_1;
+    NSDate* t0 = [NSDate date];
+    try {
+        votv::Pak pak([fd](uint64_t off, void* dst, size_t n) {
+            size_t done = 0;
+            while (done < n) {
+                ssize_t k = pread(fd, static_cast<char*>(dst) + done, n - done, off_t(off + done));
+                if (k <= 0) return false;
+                done += size_t(k);
+            }
+            return true;
+        }, uint64_t(st.st_size));
+        [self append:[NSString stringWithFormat:@"pak v%u, файлов %zu\n", pak.version(), pak.file_count()]];
+        auto paths = pak.paths_ending_with("-SF_VULKAN_SM5.ushaderbytecode");
+        if (paths.empty()) [self append:@"В pak нет архивов Vulkan-шейдеров.\n"];
+        for (const std::string& path : paths) {
+            std::vector<uint8_t> data = pak.read_file(path);
+            votv::ShaderArchive a = votv::parse_shader_archive(data);
+            std::string arch = path.substr(path.find("ShaderArchive-") + 14);
+            arch = arch.substr(0, arch.find('-'));
+            [self append:[NSString stringWithFormat:@"\n%s: %zu шейдеров\n", arch.c_str(), a.shaders.size()]];
+            // per stage: converted, library, pipeline; errors by step
+            std::map<std::string, int> msl_ok, lib_ok, pso_ok, skipped, ab_ok;
+            std::map<std::string, int> errors;
+            for (size_t i = 0; i < a.shaders.size(); i++) {
+                @autoreleasepool {
+                    votv::Stage stage = votv::stage_of(a.shaders[i].frequency);
+                    std::string sn = votv::stage_name(stage);
+                    if (stage != votv::Stage::VS && stage != votv::Stage::PS && stage != votv::Stage::CS) { skipped[sn]++; continue; }
+                    auto code = votv::shader_code(data, a, i);
+                    auto spv = code.empty() ? std::vector<uint32_t>() : votv::find_spirv(code);
+                    if (spv.empty()) { errors[sn + " SPIR-V: not found or bad compression"]++; continue; }
+                    votv::MslResult r = votv::spirv_to_msl(std::move(spv));
+                    if (!r.ok) { errors[sn + " SPIRV-Cross: " + Sanitize(r.error)]++; continue; }
+                    msl_ok[sn]++;
+                    NSError* err = nil;
+                    id<MTLLibrary> lib = [dev newLibraryWithSource:@(r.msl.c_str()) options:copts error:&err];
+                    id<MTLFunction> fn = lib ? [lib newFunctionWithName:@(r.entry_point.c_str())] : nil;
+                    if (!fn) { errors[sn + " library: " + FirstError(err)]++; continue; }
+                    lib_ok[sn]++;
+                    id pso = nil;
+                    if (stage == votv::Stage::CS) {
+                        pso = [dev newComputePipelineStateWithFunction:fn error:&err];
+                    } else {
+                        MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
+                        if (stage == votv::Stage::VS) {
+                            static id<MTLFunction> trivialFs;
+                            if (!trivialFs) {
+                                id<MTLLibrary> l = [dev newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\nfragment float4 probe_fs() { return float4(0); }\n" options:copts error:nil];
+                                trivialFs = [l newFunctionWithName:@"probe_fs"];
+                            }
+                            d.vertexFunction = fn;
+                            d.fragmentFunction = trivialFs;
+                            d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                            if (fn.vertexAttributes.count) {
+                                MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
+                                for (MTLVertexAttribute* va in fn.vertexAttributes) {
+                                    if (!va.active) continue;
+                                    vd.attributes[va.attributeIndex].format = VertexFormatFor(va.attributeType);
+                                    vd.attributes[va.attributeIndex].offset = 0;
+                                    vd.attributes[va.attributeIndex].bufferIndex = 30;
+                                }
+                                vd.layouts[30].stride = 64;
+                                d.vertexDescriptor = vd;
+                            }
+                        } else {
+                            id<MTLLibrary> vl = [dev newLibraryWithSource:@(StubVertexFor(r.msl, r.entry_point).c_str()) options:copts error:&err];
+                            id<MTLFunction> vs = [vl newFunctionWithName:@"probe_vs"];
+                            if (!vs) { errors["ps probe vertex stub: " + FirstError(err)]++; continue; }
+                            d.vertexFunction = vs;
+                            d.fragmentFunction = fn;
+                            static const std::regex color("^\\s*(\\w+)\\s+\\w+\\s*\\[\\[color\\((\\d+)\\)");
+                            for (const std::string& line : StructMembers(r.msl, r.entry_point + "_out")) {
+                                std::smatch m;
+                                if (std::regex_search(line, m, color)) {
+                                    std::string t = m[1].str();
+                                    int idx = std::stoi(m[2].str());
+                                    MTLPixelFormat pf = t.rfind("uint", 0) == 0 ? MTLPixelFormatRGBA32Uint
+                                                      : t.rfind("int", 0) == 0 ? MTLPixelFormatRGBA32Sint
+                                                                                : MTLPixelFormatRGBA16Float;
+                                    if (idx < 8) d.colorAttachments[idx].pixelFormat = pf;
+                                } else if (line.find("[[depth(") != std::string::npos) {
+                                    d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+                                }
+                            }
+                        }
+                        pso = [dev newRenderPipelineStateWithDescriptor:d error:&err];
+                    }
+                    if (!pso) { errors[sn + " pipeline: " + FirstError(err)]++; continue; }
+                    pso_ok[sn]++;
+                    if (r.layout.argument_buffers) ab_ok[sn]++;
+                }
+                if ((i + 1) % 500 == 0)
+                    [self append:[NSString stringWithFormat:@"  %zu / %zu\n", i + 1, a.shaders.size()]];
+            }
+            NSMutableString* s = [NSMutableString string];
+            for (const char* sn : {"vs", "ps", "cs"})
+                [s appendFormat:@"  %s: MSL %d, библиотека %d, пайплайн %d\n", sn, msl_ok[sn], lib_ok[sn], pso_ok[sn]];
+            for (auto& kv : ab_ok) [s appendFormat:@"  из них с argument buffers (%s): %d\n", kv.first.c_str(), kv.second];
+            for (auto& kv : skipped) [s appendFormat:@"  пропущено %s: %d\n", kv.first.c_str(), kv.second];
+            if (errors.empty()) [s appendString:@"  ошибок нет\n"];
+            for (auto& kv : errors) [s appendFormat:@"  ошибка x%d: %s\n", kv.second, kv.first.c_str()];
+            [self append:s];
+        }
+    } catch (const std::exception& e) {
+        [self append:[NSString stringWithFormat:@"Ошибка: %s\n", e.what()]];
+    }
+    close(fd);
+    [self append:[NSString stringWithFormat:@"\nГотово за %.0f с. Лог: «Файлы» > VotV Metal Probe > metal-probe-log.txt\n", -t0.timeIntervalSinceNow]];
+}
+
+@end
+
+@interface ProbeAppDelegate : UIResponder <UIApplicationDelegate>
+@property(nonatomic, strong) UIWindow* window;
+@end
+
+@implementation ProbeAppDelegate
+- (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options {
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.rootViewController = [ProbeController new];
+    [self.window makeKeyAndVisible];
+    return YES;
+}
+@end
+
+int main(int argc, char* argv[]) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass([ProbeAppDelegate class]));
+    }
+}
