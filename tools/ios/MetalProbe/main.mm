@@ -156,16 +156,17 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
     id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
     NSMutableString* s = [NSMutableString string];
     [s appendFormat:@"Устройство %s, iOS %@\nGPU %@\n", u.machine, UIDevice.currentDevice.systemVersion, dev.name];
-    if (@available(iOS 13.0, *)) {
-        int best = 0;
-        for (int f = 1; f <= 9; f++)
-            if ([dev supportsFamily:(MTLGPUFamily)(MTLGPUFamilyApple1 + f - 1)]) best = f;
-        [s appendFormat:@"MTLGPUFamilyApple%d (A13 = Apple6)\n", best];
-    }
+    // No @available here or below: the Linux Theos toolchain has no __isOSVersionAtLeast to link against.
+    int best = 0;  // supportsFamily is iOS 13+, the app needs iOS 14
+    for (int f = 1; f <= 9; f++)
+        if ([dev supportsFamily:(MTLGPUFamily)(MTLGPUFamilyApple1 + f - 1)]) best = f;
+    [s appendFormat:@"MTLGPUFamilyApple%d (A13 = Apple6)\n", best];
     [s appendFormat:@"Argument buffers tier %d (больше 31 текстуры нужен Tier 2)\n", dev.argumentBuffersSupport == MTLArgumentBuffersTier2 ? 2 : 1];
     // The PC pak's textures are BC (DXT). Without hardware BC they must be transcoded for iOS.
     NSString* bc = @"нет данных (iOS < 16.4)";
-    if (@available(iOS 16.4, *)) bc = dev.supportsBCTextureCompression ? @"да" : @"нет";
+    SEL bcSel = NSSelectorFromString(@"supportsBCTextureCompression");  // iOS 16.4+
+    if ([(NSObject*)dev respondsToSelector:bcSel])
+        bc = ((BOOL (*)(id, SEL))[(NSObject*)dev methodForSelector:bcSel])(dev, bcSel) ? @"да" : @"нет";
     [s appendFormat:@"Текстуры BC (как в pak для ПК): %@\n\n", bc];
     [self append:s];
 }
