@@ -186,7 +186,7 @@ def main(js, outdir, ver):
         if s['kind'] == 'struct':
             open(os.path.join(outdir, s['name'] + '.h'), 'w').write(struct_header(s, ver))
     for c in d['classes']:
-        inc = INCLUDES.get(c['name'], ['MagicNodeRuntime.h', 'Engine/EngineTypes.h'])
+        inc = INCLUDES.get(c['name'], ['MagicNode.h', 'Engine/EngineTypes.h'])
         open(os.path.join(outdir, c['name'] + '.h'), 'w').write(class_header(c, ver, inc))
 
 

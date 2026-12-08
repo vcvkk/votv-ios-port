@@ -7,7 +7,7 @@
 
 
 #include "CoreMinimal.h"
-#include "MagicNodeRuntime.h"
+#include "MagicNode.h"
 #include "Engine/EngineTypes.h"
 #include "mn_wrapMeshPlane__CPP.generated.h"
 

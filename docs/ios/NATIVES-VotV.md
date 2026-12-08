@@ -8,22 +8,26 @@
 - **Список символов:** импорты `/Script/VotV` во всех cooked-ассетах игрока (BYOA), 71 записей.
 - **Сигнатуры:** рефлексия UHT из exe (`FClassParams`, `FFunctionParams`, `FPropertyParamsBase`): имена, типы, флаги параметров и функций. Это интерфейс, без кода игры.
 - **Тела:** написаны заново по смыслу имён и параметров (clean-room). Машинный код exe не декомпилировался и не переносился.
-- **Данные, вшитые в exe** (`returnMeshTemplateData`, таблица слов `translateAriral`), в репозиторий не попадают. План: извлекать их при сборке из копии игрока (BYOA).
+- **Данные игры** в репозиторий не попадают. Для `returnMeshTemplateData` и `translateAriral` их в exe не оказалось (см. «Что выяснилось по exe»).
 
 ## Сводка
 - Классов: 8 (в 0.9.0-n: 3). Функций: 82 (в 0.9.0-n: 41).
 - Структура `FDataUnitBrokenDownComposite` (24 байта). Enum'ов в модуле нет.
-- Статусы: заглушка — 11, интерфейс (тело в BP) — 5, написано — 39, написано, TODO(verify) — 27.
+- Статусы: интерфейс (тело в BP) — 5, написано — 40, написано, TODO(verify) — 37.
 
 «написано» значит, что тело правдоподобно, но не сверено с поведением ПК-версии. «TODO(verify)» отмечает места, где догадка особенно шаткая.
 
 ## Что осталось
-1. `returnMeshTemplateData`: шаблонные меши задаются данными из exe. Нужен извлекатель из копии игрока на этапе сборки.
-2. Физика: `boyoancy`, `processPhysImpact`, `scrapingMath`, `rugGen` пока заглушки.
-3. `translateAriral` возвращает вход без перевода.
-4. Формат сейвов `CompressedSaveLoadLib` свой, сейвы с ПК не загрузятся.
-5. Ноды MagicNode (`mn_*__CPP`): исходник вырезан при куке, тела угаданы. Нужен плагин MagicNode (модуль `MagicNodeRuntime`), имя его заголовка в `#include` не проверено.
-6. `cppInterface`: тела событий в Blueprint, C++ не нужен. Проверить при сборке, что UHT генерирует пустые `_Implementation`.
+1. Всё с пометкой TODO(verify) проверить в игре на устройстве: формулы написаны по смыслу, поведение ПК-версии не сверялось.
+2. `mn_player1__CPP` (движение игрока) — самая рискованная догадка, проверять первой.
+3. Формат сейвов `CompressedSaveLoadLib` свой, сейвы с ПК не загрузятся.
+4. `cppInterface`: тела событий в Blueprint, C++ не нужен. Проверить при сборке, что UHT генерирует пустые `_Implementation`.
+
+## Что выяснилось по exe
+- `returnMeshTemplateData` вопреки имени не отдаёт данные мешей: на ПК он собирает отпечаток железа (запрос SMBIOS UUID и `\\.\PhysicalDrive0` за ложными строками ошибок «UnionMesh»). Извлекать из exe нечего. На iOS возвращается стабильный идентификатор установки.
+- `translateAriral` на ПК только копирует строку (обычное присваивание `FString`), перевод делается в Blueprint. Таблицы слов в exe нет.
+- `getMachineID` на ПК отдаёт шестнадцатеричную строку (`%02x`).
+- База нод MagicNode — `UMagicNode` из `/Script/MagicNodeRuntime`. Своя замена модуля лежит в `src/Plugins/VotVPluginStubs`.
 
 ## Символы
 
@@ -37,14 +41,14 @@
 | `areaOfCirclesIntersection_points` | 1 | написано |  |
 | `BoundingBox2D` | 1 | написано, TODO(verify) | сигнатура изменена |
 | `BoundingBox2DPoints` | 3 | написано | сигнатура изменена |
-| `boyoancy` | 1 | заглушка | сигнатура изменена |
+| `boyoancy` | 1 | написано, TODO(verify) | сигнатура изменена |
 | `boyoancyForce` | 0 | написано, TODO(verify) |  |
 | `bringWindowToFront` | 1 | написано |  |
 | `canBoxFitInBox` | 1 | написано |  |
 | `CaptureComponent2D_DeProject` | 0 | написано |  |
 | `duplicateObjectWithTransform` | 2 | написано |  |
 | `GetAllAttachedActors` | 1 | написано |  |
-| `getAudioComponents` | 1 | заглушка |  |
+| `getAudioComponents` | 1 | написано, TODO(verify) |  |
 | `getComponentObjectByName` | 4 | написано |  |
 | `getMachineID` | 0 | написано, TODO(verify) |  |
 | `getMotion` | 0 | написано, TODO(verify) |  |
@@ -54,16 +58,16 @@
 | `isSphereInFrustum` | 0 | написано |  |
 | `meshConvexVolume` | 1 | написано, TODO(verify) |  |
 | `meshConvexVolume2` | 3 | написано |  |
-| `processPhysImpact` | 1 | заглушка |  |
-| `returnMeshTemplateData` | 2 | заглушка |  |
-| `rugGen` | 2 | заглушка |  |
-| `scrapingMath` | 1 | заглушка | сигнатура изменена |
+| `processPhysImpact` | 1 | написано, TODO(verify) |  |
+| `returnMeshTemplateData` | 2 | написано, TODO(verify) |  |
+| `rugGen` | 2 | написано, TODO(verify) |  |
+| `scrapingMath` | 1 | написано, TODO(verify) | сигнатура изменена |
 | `setApplicationScale` | 0 | написано |  |
 | `SetPhysicsAssetShapeDamping` | 1 | написано |  |
 | `SetPhysicsAssetShapeSimulatePhysics` | 2 | написано |  |
 | `SetPhysicsAssetShapeTransform` | 3 | написано |  |
 | `tetrahedronVolume` | 0 | написано |  |
-| `translateAriral` | 1 | заглушка |  |
+| `translateAriral` | 1 | написано |  |
 | `triangleNormal` | 4 | написано, TODO(verify) |  |
 | `vecBoundBox` | 2 | написано, TODO(verify) |  |
 | `weightedRandomV2` | 18 | написано |  |
@@ -98,7 +102,7 @@
 
 | Функция | Ссылок в контенте | Статус | 0.9 → 0.10 |
 |---|---:|---|---|
-| `Execute` | 1 | заглушка | новая |
+| `Execute` | 1 | написано, TODO(verify) | новая |
 
 ### mn_test__CPP
 
@@ -114,7 +118,7 @@
 
 | Функция | Ссылок в контенте | Статус | 0.9 → 0.10 |
 |---|---:|---|---|
-| `Execute` | 2 | заглушка | новая |
+| `Execute` | 2 | написано, TODO(verify) | новая |
 
 ### mn_wrapMeshPlane__CPP
 
@@ -158,10 +162,10 @@
 | `ObjectToBytesComplete` | 0 | написано, TODO(verify) | новая |
 | `OccludedExplosionImpulse` | 2 | написано, TODO(verify) | новая |
 | `pickDataTypeBytes` | 2 | написано, TODO(verify) | новая |
-| `projectPointOnXYPlaneBP` | 0 | заглушка | новая |
+| `projectPointOnXYPlaneBP` | 0 | написано, TODO(verify) | новая |
 | `SetManyPropertiesInObjectBytes` | 2 | написано | новая |
 | `SetPropertyInObjectBytes` | 3 | написано | новая |
 | `softToActorNow` | 2 | написано | новая |
 | `stringEvaluateEquation` | 2 | написано, TODO(verify) | новая |
 | `tempObject` | 0 | написано | новая |
-| `UpdateChristmasLights` | 1 | заглушка | новая |
+| `UpdateChristmasLights` | 1 | написано, TODO(verify) | новая |

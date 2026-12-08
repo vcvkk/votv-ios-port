@@ -8,7 +8,7 @@
 2. **disable** — `.uplugin` не меняем: без `IOS` в списке UBT модуль под iOS просто не собирает, а `scripts/ios/UE4CommandLine.txt` выключает плагин в рантайме (`-DisablePlugins=…`, тот же список, что у Android-порта, плюс `MeshOpsPlugin`).
 3. **swap** — замена движковым аналогом. В `src/VotV.uproject` добавлена только одна ссылка: `AvfMedia` с `WhitelistPlatforms: ["IOS"]`, Android и ПК она не трогает.
 
-Если cooked-Blueprint'ы ссылаются на классы выключенного плагина (`/Script/<Plugin>`), нужна **заглушка**: модуль с тем же именем пакета, классами и функциями, пустые тела. Список символов брать из импорт-таблиц ассетов своей копии игры, как для `Plugins/VotV`. Какие заглушки реально нужны, станет видно только по логу загрузки (это после блокера №0).
+Если cooked-Blueprint'ы ссылаются на классы выключенного плагина (`/Script/<Plugin>`), нужна **замена**: модуль с тем же именем пакета, классами и функциями. Такие замены лежат в `src/Plugins/VotVPluginStubs` и генерируются `tools/reverse/gen_stub_module.py` из импорт-таблиц ассетов и рефлексии exe своей копии игры. Остальные выключенные плагины (`DynamicGravityCharacter`, `EasyWebsockets`, `SteamAudio`, `WindowsDialogBox`) контент самой игры не зовёт, им замена не нужна.
 
 | Плагин | Разрешено сейчас | Что делает | Решение для iOS | Статус |
 |---|---|---|---|---|
@@ -22,9 +22,10 @@
 | `MSC_Record` | Win | запись видео (ffmpeg, `MSC_Merger.exe`) | **disable/stub**: в репо уже есть свой модуль `Source/MSC_Record` с теми же классами, запись выключена. Позже, если нужно: ReplayKit / `AVAssetWriter` | модуль в репо, на iOS не собирался |
 | `WindowsDialogBox` | Win | нативные диалоги Windows | **disable/stub**, при необходимости `UIAlertController` | в `-DisablePlugins` |
 | `NativeFunctionLibrary` | Win | нативные BP-функции | свой модуль `Source/NativeFunctionLibrary` (как в Android-порте), маркетплейсный плагин выключен | модуль в репо |
-| `VehicleSystemPlugin` | Win, Android, Linux, Mac, консоли | транспорт | **disable**, как в Android-порте. Код кроссплатформенный, если машины в игре на нём: добавить `IOS` и собрать | в `-DisablePlugins` |
-| `DriftIslandPlugin` | Win | маркетплейсный | **disable** | в `-DisablePlugins` |
-| `MeshOpsPlugin` | Win | операции с мешами | **disable**, при ошибках загрузки BP заглушка | добавлен в `-DisablePlugins` |
+| `VehicleSystemPlugin` | Win, Android, Linux, Mac, консоли | транспорт | **disable**, как в Android-порте. Контент игры зовёт из него только `VehicleSystemFunctions::SetAngularDamping` (`waterFloatMaster`), его даёт модуль-замена в `src/Plugins/VotVPluginStubs` | замена в репо, не компилировалась |
+| `DriftIslandPlugin` | Win | маркетплейсный | **disable** + замена: контроллеры НЛО зовут `GetDistanceAlongSplineAtWorldLocation`, модуль в `VotVPluginStubs` | замена в репо, не компилировалась |
+| `MeshOpsPlugin` (+ `OpsMeshComponent`) | Win | операции с мешами | **disable** + замена в `VotVPluginStubs`: 29 функций, которые зовёт контент (mainGamemode, генератор бэкрумов, тыква, mazenet). Простая геометрия написана, булевы операции и упрощение — заглушки. Если есть исходник MeshOps и он собирается под iOS, лучше он | замена в репо, не компилировалась |
+| `MagicNode` | Win | C++-ноды в редакторе | **disable** (как в Android-порте) + замена `MagicNodeRuntime` в `VotVPluginStubs`: от `UMagicNode` наследуются ноды `mn_*__CPP` модуля VotV | замена в репо, не компилировалась |
 | `ElectronicNodes` | только редактор | раскладка нод | не нужен в рантайме | в `-DisablePlugins` |
 
 ## Другие плагины из `src/VotV.uproject`, которых нет в репо

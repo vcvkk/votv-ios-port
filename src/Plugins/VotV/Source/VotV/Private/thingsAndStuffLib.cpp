@@ -467,11 +467,23 @@ void UthingsAndStuffLib::OccludedExplosionImpulse(UObject* WorldContextObject, F
 
 FVector UthingsAndStuffLib::projectPointOnXYPlaneBP(FVector point, FTransform planeTransform, FVector planeNormal, FVector2D planeSize)
 {
-	// TODO(stub): exact meaning unknown (normalised plane coordinates?). Returns the point projected onto
-	// the plane through planeTransform with normal planeNormal, in world space.
-	VOTV_TODO_STUB("thingsAndStuffLib::projectPointOnXYPlaneBP");
+	// No cooked asset calls this, so nothing pins its meaning. TODO(verify): read as "project the point
+	// onto the plane through planeTransform (normal planeNormal, or the transform's Z) and clamp it to a
+	// planeSize rectangle around the plane origin", returned in world space.
 	const FVector N = planeNormal.IsNearlyZero() ? planeTransform.GetUnitAxis(EAxis::Z) : planeNormal.GetSafeNormal();
-	return FVector::PointPlaneProject(point, planeTransform.GetLocation(), N);
+	const FVector Origin = planeTransform.GetLocation();
+	FVector P = FVector::PointPlaneProject(point, Origin, N);
+	if (planeSize.X > 0.f && planeSize.Y > 0.f)
+	{
+		FVector AxisX = planeTransform.GetUnitAxis(EAxis::X);
+		AxisX = (AxisX - N * FVector::DotProduct(AxisX, N)).GetSafeNormal();
+		const FVector AxisY = FVector::CrossProduct(N, AxisX);
+		const FVector D = P - Origin;
+		const float X = FMath::Clamp(FVector::DotProduct(D, AxisX), -planeSize.X * 0.5f, planeSize.X * 0.5f);
+		const float Y = FMath::Clamp(FVector::DotProduct(D, AxisY), -planeSize.Y * 0.5f, planeSize.Y * 0.5f);
+		P = Origin + AxisX * X + AxisY * Y;
+	}
+	return P;
 }
 
 TSubclassOf<AActor> UthingsAndStuffLib::softToActorNow(TSoftClassPtr<UObject> soft)
@@ -507,7 +519,40 @@ UObject* UthingsAndStuffLib::tempObject(UClass* objectClass)
 void UthingsAndStuffLib::UpdateChristmasLights(TArray<UCableComponent*> cables, TArray<UPointLightComponent*> lightComponents,
 	UInstancedStaticMeshComponent* lightsMesh, FRandomStream stream, bool updateLights, float lightAttenuationMult)
 {
-	// TODO(stub): bulbs along the cable particles and coloured point lights (objects/xmaslight). Seasonal
-	// decoration only; does nothing for now.
-	VOTV_TODO_STUB("thingsAndStuffLib::UpdateChristmasLights");
+	// TODO(verify): clean-room garland (objects/xmaslight). One bulb instance on every inner particle of
+	// every cable, in world space. When updateLights is set, the point lights are spread evenly over the
+	// bulbs and given a random saturated colour from `stream` (a copy, so the colours repeat each call
+	// for the same seed); their attenuation radius is the bulb spacing times lightAttenuationMult.
+	TArray<FVector> Bulbs;
+	for (const UCableComponent* Cable : cables)
+	{
+		if (!Cable) { continue; }
+		TArray<FVector> P;
+		Cable->GetCableParticleLocations(P);
+		for (int32 i = 1; i + 1 < P.Num(); ++i) { Bulbs.Add(P[i]); }
+	}
+	if (lightsMesh)
+	{
+		const int32 Have = lightsMesh->GetInstanceCount();
+		for (int32 i = 0; i < Bulbs.Num(); ++i)
+		{
+			const FTransform T(FRotator::ZeroRotator, Bulbs[i]);
+			if (i < Have) { lightsMesh->UpdateInstanceTransform(i, T, true, false, true); }
+			else { lightsMesh->AddInstanceWorldSpace(T); }
+		}
+		for (int32 i = Have - 1; i >= Bulbs.Num(); --i) { lightsMesh->RemoveInstance(i); }
+		lightsMesh->MarkRenderStateDirty();
+	}
+	if (!updateLights || lightComponents.Num() == 0 || Bulbs.Num() == 0) { return; }
+	FRandomStream Colors = stream;
+	const float Step = (float)Bulbs.Num() / lightComponents.Num();
+	const float Spacing = Bulbs.Num() > 1 ? FVector::Dist(Bulbs[0], Bulbs[1]) : 50.f;
+	for (int32 i = 0; i < lightComponents.Num(); ++i)
+	{
+		UPointLightComponent* L = lightComponents[i];
+		if (!L) { continue; }
+		L->SetWorldLocation(Bulbs[FMath::Min(FMath::FloorToInt(i * Step), Bulbs.Num() - 1)]);
+		L->SetLightColor(FLinearColor::MakeFromHSV8((uint8)Colors.RandRange(0, 255), 255, 255));
+		L->SetAttenuationRadius(FMath::Max(Spacing * Step * lightAttenuationMult, 1.f));
+	}
 }

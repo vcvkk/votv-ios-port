@@ -51,7 +51,7 @@ head = f"""# /Script/VotV: восстановленные нативы (блок
 - **Список символов:** импорты `/Script/VotV` во всех cooked-ассетах игрока (BYOA), {len(uses)} записей.
 - **Сигнатуры:** рефлексия UHT из exe (`FClassParams`, `FFunctionParams`, `FPropertyParamsBase`): имена, типы, флаги параметров и функций. Это интерфейс, без кода игры.
 - **Тела:** написаны заново по смыслу имён и параметров (clean-room). Машинный код exe не декомпилировался и не переносился.
-- **Данные, вшитые в exe** (`returnMeshTemplateData`, таблица слов `translateAriral`), в репозиторий не попадают. План: извлекать их при сборке из копии игрока (BYOA).
+- **Данные игры** в репозиторий не попадают. Для `returnMeshTemplateData` и `translateAriral` их в exe не оказалось (см. «Что выяснилось по exe»).
 
 ## Сводка
 - Классов: {len(R10)} (в 0.9.0-n: {len(R09)}). Функций: {sum(len(c['functions']) for c in R10.values())} (в 0.9.0-n: {sum(len(c['functions']) for c in R09.values())}).
@@ -61,12 +61,16 @@ head = f"""# /Script/VotV: восстановленные нативы (блок
 «написано» значит, что тело правдоподобно, но не сверено с поведением ПК-версии. «TODO(verify)» отмечает места, где догадка особенно шаткая.
 
 ## Что осталось
-1. `returnMeshTemplateData`: шаблонные меши задаются данными из exe. Нужен извлекатель из копии игрока на этапе сборки.
-2. Физика: `boyoancy`, `processPhysImpact`, `scrapingMath`, `rugGen` пока заглушки.
-3. `translateAriral` возвращает вход без перевода.
-4. Формат сейвов `CompressedSaveLoadLib` свой, сейвы с ПК не загрузятся.
-5. Ноды MagicNode (`mn_*__CPP`): исходник вырезан при куке, тела угаданы. Нужен плагин MagicNode (модуль `MagicNodeRuntime`), имя его заголовка в `#include` не проверено.
-6. `cppInterface`: тела событий в Blueprint, C++ не нужен. Проверить при сборке, что UHT генерирует пустые `_Implementation`.
+1. Всё с пометкой TODO(verify) проверить в игре на устройстве: формулы написаны по смыслу, поведение ПК-версии не сверялось.
+2. `mn_player1__CPP` (движение игрока) — самая рискованная догадка, проверять первой.
+3. Формат сейвов `CompressedSaveLoadLib` свой, сейвы с ПК не загрузятся.
+4. `cppInterface`: тела событий в Blueprint, C++ не нужен. Проверить при сборке, что UHT генерирует пустые `_Implementation`.
+
+## Что выяснилось по exe
+- `returnMeshTemplateData` вопреки имени не отдаёт данные мешей: на ПК он собирает отпечаток железа (запрос SMBIOS UUID и `\\\\.\\PhysicalDrive0` за ложными строками ошибок «UnionMesh»). Извлекать из exe нечего. На iOS возвращается стабильный идентификатор установки.
+- `translateAriral` на ПК только копирует строку (обычное присваивание `FString`), перевод делается в Blueprint. Таблицы слов в exe нет.
+- `getMachineID` на ПК отдаёт шестнадцатеричную строку (`%02x`).
+- База нод MagicNode — `UMagicNode` из `/Script/MagicNodeRuntime`. Своя замена модуля лежит в `src/Plugins/VotVPluginStubs`.
 """
 pathlib.Path(out).write_text(head + "\n## Символы\n" + "\n".join(rows) + "\n")
 print(tally)

@@ -21,7 +21,7 @@
 			"Enabled": true
 		},
 		{
-			"Name": "MagicNode",
+			"Name": "VotVPluginStubs",
 			"Enabled": true
 		}
 	]

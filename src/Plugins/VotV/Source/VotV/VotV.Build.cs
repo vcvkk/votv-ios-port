@@ -12,7 +12,7 @@ public class VotV : ModuleRules
         {
             "Core", "CoreUObject", "Engine", "PhysicsCore",
             "CableComponent",     // UpdateChristmasLights takes UCableComponent*
-            "MagicNodeRuntime",   // mn_*__CPP derive from UMagicNode (MagicNode marketplace plugin)
+            "MagicNodeRuntime",   // mn_*__CPP derive from UMagicNode (stand-in module in Plugins/VotVPluginStubs)
         });
         PrivateDependencyModuleNames.AddRange(new string[] { "Slate", "SlateCore" });
 

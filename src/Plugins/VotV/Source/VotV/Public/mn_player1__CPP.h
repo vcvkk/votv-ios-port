@@ -7,7 +7,7 @@
 
 
 #include "CoreMinimal.h"
-#include "MagicNodeRuntime.h"
+#include "MagicNode.h"
 #include "Engine/EngineTypes.h"
 #include "mn_player1__CPP.generated.h"
 

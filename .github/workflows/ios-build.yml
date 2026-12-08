@@ -133,8 +133,12 @@ jobs:
         run: |
           set -euo pipefail
           # The plugins archive must not replace the reconstructed module that lives in git.
-          git diff --quiet -- src/Plugins/VotV || { echo "::error::src/Plugins/VotV differs from git (overwritten by the plugins archive?)."; exit 1; }
+          git diff --quiet -- src/Plugins/VotV src/Plugins/VotVPluginStubs || { echo "::error::src/Plugins/VotV or VotVPluginStubs differs from git (overwritten by the plugins archive?)."; exit 1; }
           test -f src/Plugins/VotV/VotV.uplugin
+          test -f src/Plugins/VotVPluginStubs/VotVPluginStubs.uplugin
+          for p in MagicNode MeshOps MeshOpsPlugin VehicleSystemPlugin DriftIslandPlugin; do
+            if [ -d "src/Plugins/$p" ]; then echo "::error::src/Plugins/$p clashes with the stand-in modules in VotVPluginStubs."; exit 1; fi
+          done
           echo "::notice::Using the reconstructed /Script/VotV module. Stubs and TODO(verify) bodies: docs/ios/NATIVES-VotV.md"
 
       - name: Allow iOS in third-party plugin descriptors

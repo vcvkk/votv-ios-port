@@ -6,6 +6,7 @@
 #include "VotVNativeShared.h"
 
 #include "Algo/Sort.h"
+#include "CollisionQueryParams.h"
 #include "Components/AudioComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -13,17 +14,21 @@
 #include "Components/SplineComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "ConvexVolume.h"
+#include "Engine/Engine.h"
 #include "Engine/LocalPlayer.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/SecureHash.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "SceneManagement.h"
 #include "SceneView.h"
 #include "UnrealClient.h"
+#include "UObject/UObjectIterator.h"
 
 namespace
 {
@@ -150,10 +155,69 @@ void UbpCodeLib::boyoancy(TArray<AActor*> actorsInWater, TArray<float>& actorsSu
 	float powerDepth, float maxPower, TArray<USplineComponent*> riverSplines, TArray<float>& riversRadiusIn,
 	TArray<float>& riversRadiusOut, TArray<float>& riversForce, float damping, TArray<float>& actorsFloatTimers)
 {
-	// TODO(stub): the per-frame buoyancy pass for every floating actor (waterFloatMaster), with river
-	// currents along riverSplines and the enter/exit bookkeeping in the *Compare arrays. Until it exists,
-	// floating props sink. Per-actor force without currents: see boyoancyForce below.
-	VOTV_TODO_STUB("bpCodeLib::boyoancy");
+	// TODO(verify): clean-room per-frame buoyancy pass for every floating actor (objects/waterFloatMaster).
+	// Arrays are parallel to actorsInWater. boxes[i] is read as the float volume relative to the actor;
+	// its 8 corners each push up by how deep they are. centerUnderwaterCompare keeps last frame's
+	// "centre under water" flag and centerUnderwaterComparePost gets this frame's, so the Blueprint can
+	// play enter/exit splashes. actorsFloatTimers counts seconds spent in water. River splines add a
+	// current along their tangent: full force inside radiusIn, fading to zero at radiusOut.
+	const int32 N = actorsInWater.Num();
+	actorsSurface.SetNum(N); actorsBoyoancy.SetNum(N); boxes.SetNum(N);
+	centerUnderwaterCompare.SetNum(N); centerUnderwaterComparePost.SetNum(N); actorsFloatTimers.SetNum(N);
+	for (int32 i = 0; i < N; ++i)
+	{
+		AActor* Actor = actorsInWater[i];
+		UPrimitiveComponent* Prim = Actor ? Cast<UPrimitiveComponent>(Actor->GetRootComponent()) : nullptr;
+		centerUnderwaterCompare[i] = centerUnderwaterComparePost[i];
+		if (!Prim || !Prim->IsSimulatingPhysics())
+		{
+			centerUnderwaterComparePost[i] = false;
+			actorsFloatTimers[i] = 0.f;
+			continue;
+		}
+		const float Dt = Actor->GetWorld() ? Actor->GetWorld()->GetDeltaSeconds() : 0.f;
+		const float Surface = actorsSurface[i];
+		const FTransform Box = boxes[i] * Prim->GetComponentTransform();
+		const FVector Center = Box.GetLocation();
+		const bool bCenterUnder = Center.Z < Surface;
+		centerUnderwaterComparePost[i] = bCenterUnder;
+		actorsFloatTimers[i] = bCenterUnder ? actorsFloatTimers[i] + Dt : 0.f;
+
+		int32 Submerged = 0;
+		const float PerCorner = actorsBoyoancy[i] / 8.f;
+		for (int32 c = 0; c < 8; ++c)
+		{
+			const FVector Local(c & 1 ? 50.f : -50.f, c & 2 ? 50.f : -50.f, c & 4 ? 50.f : -50.f);
+			const FVector Corner = Box.TransformPosition(Local);
+			const float Depth = Surface - Corner.Z;
+			if (Depth <= 0.f) { continue; }
+			++Submerged;
+			const float Ratio = powerDepth > KINDA_SMALL_NUMBER ? FMath::Min(Depth / powerDepth, 1.f) : 1.f;
+			float Up = PerCorner * Ratio;
+			if (maxPower > 0.f) { Up = FMath::Min(Up, maxPower / 8.f); }
+			Prim->AddForceAtLocation(FVector(0.f, 0.f, Up) * Prim->GetMass(), Corner);
+		}
+		if (Submerged == 0) { continue; }
+		const float Wet = Submerged / 8.f;
+		Prim->AddForce(-Prim->GetPhysicsLinearVelocity() * damping * Wet, NAME_None, true);
+		Prim->AddTorqueInRadians(-Prim->GetPhysicsAngularVelocityInRadians() * damping * Wet, NAME_None, true);
+
+		for (int32 r = 0; r < riverSplines.Num(); ++r)
+		{
+			const USplineComponent* Spline = riverSplines[r];
+			if (!Spline) { continue; }
+			const float In = riversRadiusIn.IsValidIndex(r) ? riversRadiusIn[r] : 0.f;
+			const float Out = riversRadiusOut.IsValidIndex(r) ? FMath::Max(riversRadiusOut[r], In) : In;
+			const float Force = riversForce.IsValidIndex(r) ? riversForce[r] : 0.f;
+			const float Key = Spline->FindInputKeyClosestToWorldLocation(Center);
+			const FVector Closest = Spline->GetLocationAtSplineInputKey(Key, ESplineCoordinateSpace::World);
+			const float Dist = FVector::Dist2D(Closest, Center);
+			if (Dist > Out) { continue; }
+			const float Falloff = Dist <= In || Out <= In ? 1.f : 1.f - (Dist - In) / (Out - In);
+			const FVector Dir = Spline->GetDirectionAtSplineInputKey(Key, ESplineCoordinateSpace::World).GetSafeNormal2D();
+			Prim->AddForce(Dir * Force * Falloff * Wet, NAME_None, true);
+		}
+	}
 }
 
 void UbpCodeLib::boyoancyForce(UPrimitiveComponent* component, float boyoancyForce, float surface, float powerDepth,
@@ -241,9 +305,23 @@ TArray<AActor*> UbpCodeLib::GetAllAttachedActors(AActor* parentActor)
 
 void UbpCodeLib::getAudioComponents(TArray<UAudioComponent*>& audio)
 {
-	// TODO(stub): only caller is audio/misc/mic; what the PC build fills in is unknown. Keep valid entries.
-	VOTV_TODO_STUB("bpCodeLib::getAudioComponents");
-	audio.RemoveAll([](UAudioComponent* A) { return !IsValid(A); });
+	// TODO(verify): only caller is audio/misc/mic. Read as "every audio component playing in the game
+	// world", which a microphone prop can then sample by distance.
+	audio.Reset();
+	const UWorld* World = nullptr;
+	if (GEngine)
+	{
+		for (const FWorldContext& Ctx : GEngine->GetWorldContexts())
+		{
+			if (Ctx.World() && Ctx.World()->IsGameWorld()) { World = Ctx.World(); break; }
+		}
+	}
+	if (!World) { return; }
+	for (TObjectIterator<UAudioComponent> It; It; ++It)
+	{
+		UAudioComponent* A = *It;
+		if (IsValid(A) && A->GetWorld() == World && A->IsPlaying()) { audio.Add(A); }
+	}
 }
 
 UObject* UbpCodeLib::getComponentObjectByName(UObject* findIn, FName name)
@@ -346,37 +424,148 @@ void UbpCodeLib::processPhysImpact(AActor* object, UPrimitiveComponent* componen
 	USoundConcurrency* concurrency, float currentHealth, float impactResistance, float impactDamage,
 	float damageResistance, float mass, bool& isHit, float& debugFloat1, bool& debugBool1)
 {
-	// TODO(stub): physics impact sounds and impact damage for props (comp_physicsImpact). Game balance
-	// lives here and is not inferable from the signature. Until it exists, props make no impact sounds
-	// and take no impact damage.
-	VOTV_TODO_STUB("bpCodeLib::processPhysImpact");
-	isHit = false; debugFloat1 = 0.f; debugBool1 = false;
+	// TODO(verify): clean-room impact handling for props (objects/components/comp_physicsImpact).
+	// impact is read as the normal impulse from OnComponentHit; dividing by mass gives the change in
+	// speed (cm/s). Above impactResistance it counts as a hit and makes a sound scaled by strength.
+	// Above damageResistance it is a damaging hit: the damage sound plays, or the destroy sound when
+	// the damage would take the health to zero. The Blueprint applies the damage itself after isHit.
+	isHit = false; debugBool1 = false;
+	const float M = mass > KINDA_SMALL_NUMBER ? mass : (component && component->IsSimulatingPhysics() ? component->GetMass() : 1.f);
+	const float Strength = impact.Size() / FMath::Max(M, KINDA_SMALL_NUMBER);
+	debugFloat1 = Strength;
+	if (Strength <= impactResistance) { return; }
+	isHit = true;
+	const UObject* Ctx = object ? static_cast<const UObject*>(object) : component;
+	if (!Ctx) { return; }
+	const FVector Where = hit.bBlockingHit ? FVector(hit.ImpactPoint) : (component ? component->GetComponentLocation() : FVector::ZeroVector);
+	const float Volume = FMath::Clamp(Strength / FMath::Max(impactResistance * 4.f, 1.f), 0.1f, 1.f);
+	if (impactSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(Ctx, impactSound, Where, FRotator::ZeroRotator, Volume, 1.f, 0.f, attenuation, concurrency);
+	}
+	if (Strength > damageResistance)
+	{
+		const float Damage = (Strength - damageResistance) * impactDamage;
+		debugBool1 = currentHealth - Damage <= 0.f;
+		if (USoundBase* S = debugBool1 && destroySound ? destroySound : damageSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(Ctx, S, Where, FRotator::ZeroRotator, 1.f, 1.f, 0.f, attenuation, concurrency);
+		}
+	}
 }
 
 void UbpCodeLib::returnMeshTemplateData(int32 indexer, FString& rstring)
 {
-	// TODO(stub, high priority): returns a game data string per index, used by main/lib at load.
-	// The data is embedded in the PC exe. BYOA plan: a build-time tool reads it from the player's own exe
-	// into a git-ignored generated file; the data itself must not be committed.
-	VOTV_TODO_STUB("bpCodeLib::returnMeshTemplateData");
-	rstring.Reset();
+	// Despite the name, the PC function holds no mesh data: it builds a hardware fingerprint (it
+	// references the SMBIOS UUID query and \\.\PhysicalDrive0, behind misleading "UnionMesh" error
+	// strings). Nothing to extract from the exe. On iOS we return a stable per-install id instead.
+	// TODO(verify): the exact PC string format, in case main/lib parses it.
+	rstring = FMD5::HashAnsiString(*(FPlatformMisc::GetLoginId() + TEXT("/votv"))).ToUpper();
 }
 
 void UbpCodeLib::rugGen(AActor* owner, int32 size_X, int32 size_Y, float size, float height, float lift, float traceSize,
 	float maxRad, int32 maxSm, TArray<FVector>& verts, TArray<int32>& tris, TArray<FVector>& normals, TArray<FVector2D>& uvs)
 {
-	// TODO(stub): procedural rug mesh draped over what is under it (objects/rug). Returns an empty mesh.
-	VOTV_TODO_STUB("bpCodeLib::rugGen");
+	// TODO(verify): clean-room procedural rug (objects/rug). A (size_X+1) x (size_Y+1) grid with spacing
+	// `size`, centred on the owner, each vertex dropped from `height` above by a sphere trace of radius
+	// traceSize and lifted by `lift`. A vertex may rise or sink at most maxRad from the owner's height,
+	// and maxSm smoothing passes average heights with the neighbours. Output is in the owner's space.
 	verts.Reset(); tris.Reset(); normals.Reset(); uvs.Reset();
+	if (!owner || !owner->GetWorld() || size_X < 1 || size_Y < 1) { return; }
+	const FTransform T = owner->GetActorTransform();
+	const int32 NX = size_X + 1, NY = size_Y + 1;
+	const FVector2D Half(size_X * size * 0.5f, size_Y * size * 0.5f);
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(VotVRugGen), false, owner);
+	const FCollisionShape Sphere = FCollisionShape::MakeSphere(FMath::Max(traceSize, 0.f));
+	TArray<float> Z; Z.SetNumZeroed(NX * NY);
+	for (int32 y = 0; y < NY; ++y)
+	{
+		for (int32 x = 0; x < NX; ++x)
+		{
+			const FVector Local(x * size - Half.X, y * size - Half.Y, 0.f);
+			const FVector Start = T.TransformPosition(Local + FVector(0.f, 0.f, height));
+			const FVector End = T.TransformPosition(Local - FVector(0.f, 0.f, height));
+			FHitResult Hit;
+			float H = 0.f;
+			if (owner->GetWorld()->SweepSingleByChannel(Hit, Start, End, FQuat::Identity, ECC_Visibility, Sphere, Q))
+			{
+				H = T.InverseTransformPosition(Hit.ImpactPoint).Z;
+			}
+			if (maxRad > 0.f) { H = FMath::Clamp(H, -maxRad, maxRad); }
+			Z[y * NX + x] = H + lift;
+		}
+	}
+	for (int32 Pass = 0; Pass < maxSm; ++Pass)
+	{
+		TArray<float> S = Z;
+		for (int32 y = 0; y < NY; ++y)
+		{
+			for (int32 x = 0; x < NX; ++x)
+			{
+				float Sum = 0.f; int32 C = 0;
+				for (int32 dy = -1; dy <= 1; ++dy)
+				{
+					for (int32 dx = -1; dx <= 1; ++dx)
+					{
+						const int32 xx = x + dx, yy = y + dy;
+						if (xx >= 0 && yy >= 0 && xx < NX && yy < NY) { Sum += Z[yy * NX + xx]; ++C; }
+					}
+				}
+				S[y * NX + x] = Sum / C;
+			}
+		}
+		Z = MoveTemp(S);
+	}
+	verts.Reserve(NX * NY); uvs.Reserve(NX * NY);
+	for (int32 y = 0; y < NY; ++y)
+	{
+		for (int32 x = 0; x < NX; ++x)
+		{
+			verts.Add(FVector(x * size - Half.X, y * size - Half.Y, Z[y * NX + x]));
+			uvs.Add(FVector2D((float)x / size_X, (float)y / size_Y));
+		}
+	}
+	tris.Reserve(size_X * size_Y * 6);
+	for (int32 y = 0; y < size_Y; ++y)
+	{
+		for (int32 x = 0; x < size_X; ++x)
+		{
+			const int32 A = y * NX + x, B = A + 1, C = A + NX, D = C + 1;
+			tris.Append({ A, C, B, B, C, D });
+		}
+	}
+	normals.Init(FVector::ZeroVector, verts.Num());
+	for (int32 t = 0; t + 2 < tris.Num(); t += 3)
+	{
+		const FVector N = FVector::CrossProduct(verts[tris[t + 2]] - verts[tris[t]], verts[tris[t + 1]] - verts[tris[t]]);
+		normals[tris[t]] += N; normals[tris[t + 1]] += N; normals[tris[t + 2]] += N;
+	}
+	for (FVector& N : normals) { N = N.GetSafeNormal(SMALL_NUMBER, FVector::UpVector); if (N.Z < 0.f) { N = -N; } }
 }
 
 void UbpCodeLib::scrapingMath(UPrimitiveComponent* component, FHitResult hit, UAudioComponent* audio, bool& canScrape,
 	float& vol, float volLerpSpeed)
 {
-	// TODO(stub): scraping sound volume from sliding contact (comp_physicsImpact). Fades the volume out.
-	VOTV_TODO_STUB("bpCodeLib::scrapingMath");
+	// TODO(verify): clean-room scraping sound (objects/components/comp_physicsImpact). The speed of the
+	// contact point along the touched surface drives the volume: silent below 10 cm/s, full at 400 cm/s.
 	canScrape = false;
-	vol = FMath::FInterpTo(vol, 0.f, component && component->GetWorld() ? component->GetWorld()->GetDeltaSeconds() : 0.f, volLerpSpeed);
+	float Target = 0.f;
+	if (component && component->IsSimulatingPhysics() && hit.bBlockingHit)
+	{
+		const FVector V = component->GetPhysicsLinearVelocityAtPoint(hit.ImpactPoint);
+		const FVector N = FVector(hit.ImpactNormal).GetSafeNormal();
+		const float Slide = (V - N * FVector::DotProduct(V, N)).Size();
+		canScrape = Slide > 10.f;
+		Target = canScrape ? FMath::GetMappedRangeValueClamped(FVector2D(10.f, 400.f), FVector2D(0.f, 1.f), Slide) : 0.f;
+	}
+	const float Dt = component && component->GetWorld() ? component->GetWorld()->GetDeltaSeconds() : 0.f;
+	vol = FMath::FInterpTo(vol, Target, Dt, volLerpSpeed);
+	if (audio)
+	{
+		audio->SetVolumeMultiplier(vol);
+		if (vol > 0.01f && !audio->IsPlaying()) { audio->Play(); }
+		else if (vol <= 0.01f && audio->IsPlaying()) { audio->Stop(); }
+	}
 }
 
 void UbpCodeLib::setApplicationScale(float scale)
@@ -421,9 +610,8 @@ float UbpCodeLib::tetrahedronVolume(FVector vecA, FVector vecB, FVector vecC, FV
 
 void UbpCodeLib::translateAriral(FString in, FString& out)
 {
-	// TODO(stub): in-game Ariral language translation (objects/arirTranslateV2). Its word table is game
-	// data in the PC exe; same BYOA plan as returnMeshTemplateData. Echoes the input for now.
-	VOTV_TODO_STUB("bpCodeLib::translateAriral");
+	// The PC function only copies its input (a plain FString assignment); the translation itself is
+	// done in Blueprint (objects/arirTranslateV2). No data table behind it.
 	out = in;
 }
 

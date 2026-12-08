@@ -1,14 +1,15 @@
-"""Dump every /Script/VotV class, function, parameter, struct and enum from a UE4.27 Win64 exe.
-Usage: python3 -I dump_votv_reflection.py <VotV-Win64-Shipping.exe> <out.json>"""
+"""Dump every class, function, parameter, struct and enum of one /Script package from a UE4.27 Win64 exe.
+Usage: python3 -I dump_votv_reflection.py <VotV-Win64-Shipping.exe> <out.json> [/Script/Package (default /Script/VotV)]"""
 import sys,json,struct; sys.path.insert(0,__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
 from uht_reflect import Reflect
 exe,out=sys.argv[1],sys.argv[2]
+pkg=sys.argv[3] if len(sys.argv)>3 else '/Script/VotV'
 R=Reflect(exe); p=R.p
 cps=R.find_class_params()
 classes=[]
 for cp in cps:
     r=R.resolve(p.q(cp))
-    if r and r[0]=='class' and r[1]=='/Script/VotV':
+    if r and r[0]=='class' and r[1]==pkg:
         classes.append(R.class_info(cp))
 # package fn = OuterFunc shared by class dependency arrays: take DependencySingletonFuncArray[0] of first class
 pkgfn=set()

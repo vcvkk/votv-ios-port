@@ -2,7 +2,7 @@
 """Static checks for the iOS skeleton. Runs on any OS (used by the Actions 'checks' job).
 
 - BYOA guard: no game content, no binaries, no signing material tracked in git.
-- Descriptors parse: src/VotV.uproject, src/Plugins/VotV/VotV.uplugin, entitlements plist.
+- Descriptors parse: src/VotV.uproject, the in-repo .uplugin files, entitlements plist.
 - iOS settings present in DefaultEngine.ini.
 It does NOT build anything.
 """
@@ -33,7 +33,7 @@ def main() -> int:
         elif path.is_file() and path.stat().st_size > MAX_BYTES:
             errors.append(f"file over 10 MiB: {rel}")
 
-    for rel in ["src/VotV.uproject", "src/Plugins/VotV/VotV.uplugin"]:
+    for rel in ["src/VotV.uproject", "src/Plugins/VotV/VotV.uplugin", "src/Plugins/VotVPluginStubs/VotVPluginStubs.uplugin"]:
         try:
             json.loads((ROOT / rel).read_text(encoding="utf-8-sig"))
         except Exception as exc:  # noqa: BLE001

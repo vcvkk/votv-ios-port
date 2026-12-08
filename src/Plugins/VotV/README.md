@@ -11,13 +11,12 @@ classes). This plugin rebuilds that module for the port. Target: VotV 0.10.0_2.
   Blueprints bind to them. Do not edit by hand; regenerate.
 - `Source/VotV/Private/`: bodies written from scratch from names and parameters (clean-room). Places that
   are guesses carry `TODO(verify)`; unwritten ones call `VOTV_TODO_STUB`, which logs once to `LogVotVNative`.
-- Dependencies: engine `CableComponent`, and the third-party `MagicNode` plugin (module `MagicNodeRuntime`),
-  which must be in `src/Plugins/` like the other third-party plugins. The `#include "MagicNodeRuntime.h"`
-  in the `mn_*` headers is unverified until it is built against that plugin.
+- Dependencies: engine `CableComponent`, and `MagicNodeRuntime` from `src/Plugins/VotVPluginStubs`
+  (a stand-in for the MagicNode plugin's runtime module, which the port does not ship).
 
 ## BYOA
-Only declarations and hand-written code are here. No game binary, pak, asset or data table embedded in the
-exe (for example the mesh templates behind `returnMeshTemplateData`) goes into git. Such data will be
-extracted at build time from the player's own copy.
+Only declarations and hand-written code are here. No game binary, pak, asset or data from the exe goes
+into git. (`returnMeshTemplateData` turned out to be a hardware fingerprint, not mesh data, so nothing
+needs extracting for it.)
 
 `src/Plugins/` is git-ignored except this folder.
