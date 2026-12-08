@@ -7,8 +7,8 @@
 #             no setup it stops at "Locate Unreal Engine 4.27" with an explanation.
 #
 # WHAT IT CANNOT DO YET
-#   - Produce a build that runs the game. Blocker #0: the native module /Script/VotV (Plugins/VotV) does not
-#     exist. With use_votv_placeholder=true the target can link, but the game will not get past preLoad.
+#   - Produce a build that runs the game. Blocker #0: src/Plugins/VotV is a reconstruction of /Script/VotV
+#     (exact signatures, clean-room bodies, some stubs; see docs/ios/NATIVES-VotV.md). It has never been compiled.
 #   - Metal shaders for game materials: the PC pak only has D3D/Vulkan shader archives (docs/ios/BUILD.md).
 #
 # WHAT YOU (repo owner) MUST PROVIDE
@@ -44,10 +44,6 @@ on:
         type: choice
         options: [Development, Shipping]
         default: Development
-      use_votv_placeholder:
-        description: "Link with the compile-only VotV placeholder if src/Plugins/VotV is missing (game will NOT run)"
-        type: boolean
-        default: true
       package:
         description: "Also cook + stage + package an .ipa (needs signing secrets; expected to fail until blocker #0)"
         type: boolean
@@ -133,21 +129,13 @@ jobs:
           rm -f "$RUNNER_TEMP/plugins.archive"
           ls src/Plugins
 
-      - name: VotV native module (blocker 0)
-        env:
-          USE_PLACEHOLDER: ${{ inputs.use_votv_placeholder }}
+      - name: VotV native module (blocker 0, reconstructed, in git)
         run: |
           set -euo pipefail
-          if [ -f src/Plugins/VotV/VotV.uplugin ]; then
-            echo "Real src/Plugins/VotV present."
-          elif [ "$USE_PLACEHOLDER" = "true" ]; then
-            mkdir -p src/Plugins
-            cp -R src/PluginPlaceholders/VotV src/Plugins/VotV
-            echo "::warning::Linking with the VotV PLACEHOLDER. This build cannot run the game (blocker #0)."
-          else
-            echo "::error::src/Plugins/VotV is missing and use_votv_placeholder=false."
-            exit 1
-          fi
+          # The plugins archive must not replace the reconstructed module that lives in git.
+          git diff --quiet -- src/Plugins/VotV || { echo "::error::src/Plugins/VotV differs from git (overwritten by the plugins archive?)."; exit 1; }
+          test -f src/Plugins/VotV/VotV.uplugin
+          echo "::notice::Using the reconstructed /Script/VotV module. Stubs and TODO(verify) bodies: docs/ios/NATIVES-VotV.md"
 
       - name: Allow iOS in third-party plugin descriptors
         run: python3 -I tools/ios/patch_uplugins_for_ios.py --apply src/Plugins || echo "::warning::Some build-for-iOS plugins are missing from src/Plugins (see log above)."

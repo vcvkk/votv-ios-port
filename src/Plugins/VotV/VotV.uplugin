@@ -1,0 +1,28 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.10.0_2-reconstructed.1",
+	"FriendlyName": "VotV (reconstructed natives)",
+	"Description": "Reconstructed native game module /Script/VotV for Voices of the Void 0.10.0_2. The interface (classes, functions, parameter names and types) is recovered from the UHT reflection tables of the player's own exe. Function bodies are clean-room code or TODO stubs; see README.md and docs/ios/NATIVES-VotV.md.",
+	"Category": "Game",
+	"CreatedBy": "votv-ios-port",
+	"CanContainContent": false,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "VotV",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
+	"Plugins": [
+		{
+			"Name": "CableComponent",
+			"Enabled": true
+		},
+		{
+			"Name": "MagicNode",
+			"Enabled": true
+		}
+	]
+}

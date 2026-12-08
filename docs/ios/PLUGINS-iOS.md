@@ -29,4 +29,4 @@
 
 ## Другие плагины из `src/VotV.uproject`, которых нет в репо
 
-`RHIManager`, `HLSLMaterialRuntime`, `LowEntryEncryption`, `LowEntryExtendedStandardLibrary`, `RuntimeAudioImporter`, `RuntimeFilesDownloader`, `RealTimeImport`, `JSONParser`, `BlueprintFileUtils`, `SortPlugin`, `VictoryBPLibrary`, `FileSDK` и `VotV`. Их нужно положить в `src/Plugins/` из своих источников. `RHIManager` знает только DX11/DX12/Vulkan (`EGraphicsRHI`), на iOS ему нужна ветка «Metal или ничего не делать». `VotV` — блокер №0 (`src/PluginPlaceholders/VotV/README.md`).
+`RHIManager`, `HLSLMaterialRuntime`, `LowEntryEncryption`, `LowEntryExtendedStandardLibrary`, `RuntimeAudioImporter`, `RuntimeFilesDownloader`, `RealTimeImport`, `JSONParser`, `BlueprintFileUtils`, `SortPlugin`, `VictoryBPLibrary`, `FileSDK` и `VotV`. Их нужно положить в `src/Plugins/` из своих источников. `RHIManager` знает только DX11/DX12/Vulkan (`EGraphicsRHI`), на iOS ему нужна ветка «Metal или ничего не делать». `VotV` — блокер №0, восстанавливается в репозитории (`src/Plugins/VotV`, `docs/ios/NATIVES-VotV.md`).

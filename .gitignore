@@ -50,7 +50,9 @@ __pycache__/
 /tools/localization/input/
 /tools/localization/output/
 /src/Content/
-/src/Plugins/
+/src/Plugins/*
+# Reconstructed /Script/VotV module (interface from the exe's reflection, clean-room bodies) is tracked.
+!/src/Plugins/VotV/
 # Gitignore cannot filter by size. scripts/check_repository.ps1 enforces 10 MiB.
 # iOS port: keep the hand-written iOS build files (entitlements), still ignore everything else under Build/.
 !/src/Build/
