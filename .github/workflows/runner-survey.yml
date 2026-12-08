@@ -1,0 +1,32 @@
+# Manual diagnostic: what GitHub-hosted macOS runners offer for a UE 4.27 iOS build (disk, CPU, RAM,
+# Xcode versions). Touches no game data and no engine source.
+name: macOS runner survey
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/**"]
+    paths: [".github/workflows/runner-survey.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  survey:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-13, macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Survey
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n hw.ncpu hw.memsize
+          df -h / "$RUNNER_TEMP" | cat
+          ls -d /Applications/Xcode*.app
+          xcodebuild -version
+          du -sh /Library/Developer/CoreSimulator 2>/dev/null || true
+          du -sh "${ANDROID_HOME:-/nonexistent}" 2>/dev/null || true
+          du -sh /Applications/Xcode*.app 2>/dev/null || true
