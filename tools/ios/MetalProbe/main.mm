@@ -370,7 +370,9 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
                                     int comps = (!t.empty() && std::isdigit(static_cast<unsigned char>(t.back()))) ? t.back() - '0' : 1;
                                     bool u = t.rfind("uint", 0) == 0 || t.rfind("ushort", 0) == 0;
                                     bool si = !u && (t.rfind("int", 0) == 0 || t.rfind("short", 0) == 0);
-                                    MTLPixelFormat pf = comps >= 3 ? (u ? MTLPixelFormatRGBA32Uint : si ? MTLPixelFormatRGBA32Sint : MTLPixelFormatRGBA16Float)
+                                    // float3: Metal has no RGB16Float, and RGBA wants 4 components, so RG11B10Float.
+                                    MTLPixelFormat pf = comps == 3 && !u && !si ? MTLPixelFormatRG11B10Float
+                                                      : comps >= 3 ? (u ? MTLPixelFormatRGBA32Uint : si ? MTLPixelFormatRGBA32Sint : MTLPixelFormatRGBA16Float)
                                                       : comps == 2 ? (u ? MTLPixelFormatRG32Uint : si ? MTLPixelFormatRG32Sint : MTLPixelFormatRG16Float)
                                                                    : (u ? MTLPixelFormatR32Uint : si ? MTLPixelFormatR32Sint : MTLPixelFormatR16Float);
                                     if (idx < 8) d.colorAttachments[idx].pixelFormat = pf;
