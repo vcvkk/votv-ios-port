@@ -15,6 +15,11 @@
 #   Engine (one of):
 #     - self-hosted macOS runner (your Hackintosh) with UE 4.27 built from source:
 #         repo variable IOS_RUNNER_LABELS = ["self-hosted","macOS"]   and   UE_ROOT = /path/to/UnrealEngine
+#     - or secret UE_SOURCE_TOKEN: a GitHub token of an account that Epic gave access to EpicGames/UnrealEngine
+#       (classic PAT with the "repo" scope; fine-grained tokens can't see the EpicGames org). The job then
+#       shallow-clones tag UE_SOURCE_TAG (default 4.27.2-release) into the runner's temp dir, runs Setup.sh and
+#       GenerateProjectFiles.sh, and builds from it. The source never goes into the repo, logs or artifacts.
+#       Run the workflow with "engine_access_check" ticked to only test the token (a few seconds, ubuntu).
 #     - or secret UE427_ENGINE_ARCHIVE_URL: a private, time-limited link to YOUR OWN prebuilt engine archive
 #       (.tar.gz/.tar.zst/.zip with Engine/ at the top). Never a public mirror: engine source is under Epic's EULA.
 #       Default runner is GitHub's macos-15-intel (checked 2026-12-08: x86_64, 4 CPU, 15 GB RAM, ~108 GB free,
@@ -51,6 +56,10 @@ on:
         description: "Also cook + stage + package an .ipa (needs signing secrets; expected to fail until blocker #0)"
         type: boolean
         default: false
+      engine_access_check:
+        description: "Only check that UE_SOURCE_TOKEN can see EpicGames/UnrealEngine (skips the build)"
+        type: boolean
+        default: false
       xcode_path:
         description: "Optional Xcode.app path for xcode-select, e.g. /Applications/Xcode_13.4.1.app"
         type: string
@@ -78,9 +87,38 @@ jobs:
           python3 -I tools/shaders/test_shader_archive.py
           python3 -I tools/shaders/test_metal_remap.py
 
+  engine-access:
+    name: UE source access check
+    if: github.event_name == 'workflow_dispatch' && inputs.engine_access_check
+    runs-on: ubuntu-latest
+    env:
+      UE_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
+      UE_TAG: ${{ vars.UE_SOURCE_TAG || '4.27.2-release' }}
+    steps:
+      - name: git ls-remote EpicGames/UnrealEngine
+        run: |
+          set -euo pipefail
+          if [ -z "$UE_TOKEN" ]; then
+            echo "::error::Secret UE_SOURCE_TOKEN is not set (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+          auth=$(printf 'x-access-token:%s' "$UE_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          if out=$(git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote https://github.com/EpicGames/UnrealEngine.git "refs/tags/$UE_TAG" 2>&1); then
+            if [ -n "$out" ]; then
+              echo "::notice::Access OK: tag $UE_TAG found in EpicGames/UnrealEngine."
+            else
+              echo "::error::Access OK, but tag $UE_TAG was not found."
+              exit 1
+            fi
+          else
+            echo "::error::No access to EpicGames/UnrealEngine with this token. Check: GitHub account linked on epicgames.com, invite to the EpicGames org accepted, token is a classic PAT with the repo scope and not expired."
+            exit 1
+          fi
+
   ios-build:
     name: UE 4.27 iOS build
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.engine_access_check
     needs: checks
     runs-on: ${{ fromJSON(vars.IOS_RUNNER_LABELS || '["macos-15-intel"]') }}
     timeout-minutes: 360
@@ -89,6 +127,8 @@ jobs:
       UE_ROOT: ${{ vars.UE_ROOT }}
       PROJECT: ${{ github.workspace }}/src/VotV.uproject
       HAS_ENGINE_URL: ${{ secrets.UE427_ENGINE_ARCHIVE_URL != '' }}
+      HAS_UE_SOURCE_TOKEN: ${{ secrets.UE_SOURCE_TOKEN != '' }}
+      UE_TAG: ${{ vars.UE_SOURCE_TAG || '4.27.2-release' }}
       HAS_PLUGINS_URL: ${{ secrets.VOTV_PLUGINS_ARCHIVE_URL != '' }}
       HAS_SIGNING: ${{ secrets.IOS_CERT_P12_BASE64 != '' && secrets.IOS_PROVISION_PROFILE_BASE64 != '' }}
     steps:
@@ -107,10 +147,27 @@ jobs:
       - name: Locate Unreal Engine 4.27
         env:
           ENGINE_URL: ${{ secrets.UE427_ENGINE_ARCHIVE_URL }}
+          UE_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
         run: |
           set -euo pipefail
           if [ -n "${UE_ROOT:-}" ] && [ -x "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" ]; then
             echo "Using engine at UE_ROOT=$UE_ROOT"
+          elif [ "$HAS_UE_SOURCE_TOKEN" = "true" ]; then
+            # Epic EULA: the source stays in RUNNER_TEMP. Never upload it, never print it.
+            dest="$RUNNER_TEMP/UE_4.27"
+            auth=$(printf 'x-access-token:%s' "$UE_TOKEN" | base64 | tr -d '\n')
+            echo "::add-mask::$auth"
+            echo "Cloning EpicGames/UnrealEngine tag $UE_TAG (shallow)."
+            git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet --depth 1 --branch "$UE_TAG" \
+              https://github.com/EpicGames/UnrealEngine.git "$dest"
+            df -h "$RUNNER_TEMP" || true
+            echo "Setup.sh: engine binary dependencies from Epic's CDN (large)."
+            (cd "$dest" && ./Setup.sh > "$RUNNER_TEMP/ue-setup.log" 2>&1) || { tail -40 "$RUNNER_TEMP/ue-setup.log"; exit 1; }
+            tail -5 "$RUNNER_TEMP/ue-setup.log"
+            (cd "$dest" && ./GenerateProjectFiles.sh > "$RUNNER_TEMP/ue-gpf.log" 2>&1) || { tail -60 "$RUNNER_TEMP/ue-gpf.log"; exit 1; }
+            tail -5 "$RUNNER_TEMP/ue-gpf.log"
+            df -h "$RUNNER_TEMP" || true
+            echo "UE_ROOT=$dest" >> "$GITHUB_ENV"
           elif [ "$HAS_ENGINE_URL" = "true" ]; then
             dest="$RUNNER_TEMP/UE_4.27"
             mkdir -p "$dest"
@@ -120,7 +177,7 @@ jobs:
             rm -f "$RUNNER_TEMP/engine.archive"
             echo "UE_ROOT=$dest" >> "$GITHUB_ENV"
           else
-            echo "::error::No UE 4.27 engine. Set repo variable UE_ROOT on a self-hosted macOS runner, or the secret UE427_ENGINE_ARCHIVE_URL. See docs/ios/BUILD.md (section GitHub Actions)."
+            echo "::error::No UE 4.27 engine. Set secret UE_SOURCE_TOKEN, or repo variable UE_ROOT on a self-hosted macOS runner, or the secret UE427_ENGINE_ARCHIVE_URL. See docs/ios/BUILD.md (section GitHub Actions)."
             exit 1
           fi
 
