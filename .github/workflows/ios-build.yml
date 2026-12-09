@@ -360,6 +360,11 @@ jobs:
           for f in "$HOME/Library/Logs/Unreal Engine/UnrealBuildTool/Log.txt" "$UE_ROOT/Engine/Programs/UnrealBuildTool/Log.txt"; do
             [ -f "$f" ] && { echo "== $f"; tail -150 "$f"; }
           done
+          # UnrealHeaderTool's own log (UBT only prints its exit code).
+          for f in "$UE_ROOT/Engine/Programs/UnrealBuildTool/Log_UHT.txt" "$HOME/Library/Logs/Unreal Engine/UnrealHeaderTool/"*.txt; do
+            [ -f "$f" ] && { echo "== $f"; grep -E "Error|error|Warning|warning|Fatal|Assert|Signal|Crash|Exit|LogInit" "$f" | tail -80; }
+          done
+          ls -la "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i UnrealHeaderTool || true
           df -h "$RUNNER_TEMP" || true
 
       - name: Import signing material
