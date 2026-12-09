@@ -178,7 +178,15 @@ jobs:
               echo "::warning::No Commit.gitdeps.xml asset on release $UE_TAG; Setup.sh may get 403 from the CDN."
             fi
             echo "Setup.sh: engine binary dependencies from Epic's CDN (large)."
-            (cd "$dest" && ./Setup.sh --exclude=Win32 --exclude=Win64 --exclude=Linux --exclude=Linux32 --exclude=LinuxAArch64 --exclude=Android --exclude=HTML5 --exclude=HoloLens > "$RUNNER_TEMP/ue-setup.log" 2>&1) || { tail -40 "$RUNNER_TEMP/ue-setup.log"; exit 1; }
+            mkdir -p "$HOME/Library/Services"   # Setup.sh copies UE4EditorServices.app there; missing on hosted runners.
+            (cd "$dest" && ./Setup.sh --exclude=Win32 --exclude=Win64 --exclude=Linux --exclude=Linux32 --exclude=LinuxAArch64 --exclude=Android --exclude=HTML5 --exclude=HoloLens > "$RUNNER_TEMP/ue-setup.log" 2>&1) &
+            setup_pid=$!
+            # Progress once a minute, so the log does not look frozen (GitDependencies redraws one line with \r).
+            while kill -0 "$setup_pid" 2>/dev/null; do
+              sleep 60
+              echo "[$(date -u +%H:%M)] $(tr '\r' '\n' < "$RUNNER_TEMP/ue-setup.log" | grep -v '^$' | tail -1 | cut -c1-160)"
+            done
+            wait "$setup_pid" || { tail -40 "$RUNNER_TEMP/ue-setup.log"; exit 1; }
             tail -5 "$RUNNER_TEMP/ue-setup.log"
             (cd "$dest" && ./GenerateProjectFiles.sh > "$RUNNER_TEMP/ue-gpf.log" 2>&1) || { tail -60 "$RUNNER_TEMP/ue-gpf.log"; exit 1; }
             tail -5 "$RUNNER_TEMP/ue-gpf.log"
