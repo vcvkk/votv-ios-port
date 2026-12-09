@@ -38,8 +38,6 @@ public class VotV_Mobile : ModuleRules
             // UE 4.27 on iOS is Metal-only, there is no VulkanRHI/MoltenVK path.
             PrivateDependencyModuleNames.Add("NavigationSystem");
             PublicFrameworks.AddRange(new string[] { "Foundation", "UIKit", "UniformTypeIdentifiers" });
-            // IOS/VotVIOSDocumentPicker.mm guards NSFileManager/NSData calls with @try/@catch.
-            bEnableObjCExceptions = true;
         }
     }
 }
