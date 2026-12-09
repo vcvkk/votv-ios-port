@@ -13,6 +13,7 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <fcntl.h>
+#include <cstdio>
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -45,6 +46,31 @@ static std::string FirstError(NSError* err) {
 }
 
 // Member lines of `struct <name> { ... };` in SPIRV-Cross output.
+// Crash recovery. Some Metal checks abort the process instead of returning an NSError (seen on
+// newComputePipelineStateWithFunction:, iOS 27 beta, A19 Pro). So before every shader the probe writes its
+// key to probe-inflight.txt; if the app dies, the next launch moves that key to probe-crashed.txt and the
+// next run skips it. stderr goes to metal-stderr.txt, so Metal's own failure message survives the abort.
+static NSString* DocPath(NSString* name) {
+    NSURL* docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    return [docs URLByAppendingPathComponent:name].path;
+}
+
+static NSMutableSet<NSString*>* LoadCrashed() {
+    NSString* t = [NSString stringWithContentsOfFile:DocPath(@"probe-crashed.txt") encoding:NSUTF8StringEncoding error:nil];
+    NSMutableSet<NSString*>* set = [NSMutableSet set];
+    for (NSString* line in [t componentsSeparatedByString:@"\n"])
+        if (line.length) [set addObject:line];
+    return set;
+}
+
+static void MarkInflight(const std::string& key) {
+    int fd = open(DocPath(@"probe-inflight.txt").fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return;
+    ssize_t w = write(fd, key.data(), key.size());
+    (void)w;
+    close(fd);  // a write() that returned is in the kernel and survives abort()
+}
+
 static std::vector<std::string> StructMembers(const std::string& msl, const std::string& name) {
     std::vector<std::string> out;
     size_t s = msl.find("struct " + name + "\n");
@@ -138,6 +164,37 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
     ]];
     [self append:@"VotV Metal probe. Выбери свой VotV-WindowsNoEditor.pak (0.10.x) в «Файлах»: он читается на месте, не копируется.\n"];
     [self deviceInfo];
+    [self recoverFromCrash];
+}
+
+- (void)recoverFromCrash {
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* inflight = [NSString stringWithContentsOfFile:DocPath(@"probe-inflight.txt") encoding:NSUTF8StringEncoding error:nil];
+    if (inflight.length) {
+        NSString* crashed = DocPath(@"probe-crashed.txt");
+        NSString* old = [NSString stringWithContentsOfFile:crashed encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        [[old stringByAppendingFormat:@"%@\n", inflight] writeToFile:crashed atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [self append:[NSString stringWithFormat:@"Прошлый запуск упал на шейдере %@. Он будет пропущен, выбери pak ещё раз.\n", inflight]];
+        [fm removeItemAtPath:DocPath(@"probe-inflight.txt") error:nil];
+    }
+    NSString* prevErr = [NSString stringWithContentsOfFile:DocPath(@"metal-stderr.txt") encoding:NSUTF8StringEncoding error:nil];
+    if (inflight.length && prevErr.length) {
+        NSArray<NSString*>* lines = [prevErr componentsSeparatedByString:@"\n"];
+        NSMutableArray<NSString*>* keep = [NSMutableArray array];
+        for (NSString* l in lines)
+            if ([l rangeOfString:@"ssert" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                [l rangeOfString:@"MTL" options:0].location != NSNotFound ||
+                [l rangeOfString:@"validat" options:NSCaseInsensitiveSearch].location != NSNotFound)
+                [keep addObject:l];
+        NSRange r = NSMakeRange(keep.count > 12 ? keep.count - 12 : 0, MIN(keep.count, (NSUInteger)12));
+        if (keep.count)
+            [self append:[NSString stringWithFormat:@"Сообщение Metal перед падением:\n%@\n", [[keep subarrayWithRange:r] componentsJoinedByString:@"\n"]]];
+    }
+    NSUInteger n = LoadCrashed().count;
+    if (n) [self append:[NSString stringWithFormat:@"Шейдеров в списке пропуска после падений: %lu\n", (unsigned long)n]];
+    [fm removeItemAtPath:DocPath(@"metal-stderr-prev.txt") error:nil];
+    [fm moveItemAtPath:DocPath(@"metal-stderr.txt") toPath:DocPath(@"metal-stderr-prev.txt") error:nil];
+    if (freopen(DocPath(@"metal-stderr.txt").fileSystemRepresentation, "w", stderr)) setvbuf(stderr, nullptr, _IONBF, 0);
 }
 
 - (void)append:(NSString*)text {
@@ -227,6 +284,7 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
             // per stage: converted, library, pipeline; errors by step
             std::map<std::string, int> msl_ok, lib_ok, pso_ok, skipped, ab_ok;
             std::map<std::string, int> errors;
+            NSMutableSet<NSString*>* crashed = LoadCrashed();
             for (size_t i = 0; i < a.shaders.size(); i++) {
                 @autoreleasepool {
                     votv::Stage stage = votv::stage_of(a.shaders[i].frequency);
@@ -238,6 +296,10 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
                     votv::MslResult r = votv::spirv_to_msl(std::move(spv));
                     if (!r.ok) { errors[sn + " SPIRV-Cross: " + Sanitize(r.error)]++; continue; }
                     msl_ok[sn]++;
+                    char keybuf[96];
+                    std::snprintf(keybuf, sizeof keybuf, "%s %05zu %s %.16s", arch.c_str(), i, sn.c_str(), a.shaders[i].hash_hex.c_str());
+                    if ([crashed containsObject:@(keybuf)]) { errors[sn + " пропущен: на нём падал прошлый запуск"]++; continue; }
+                    MarkInflight(keybuf);
                     NSError* err = nil;
                     id<MTLLibrary> lib = [dev newLibraryWithSource:@(r.msl.c_str()) options:copts error:&err];
                     id<MTLFunction> fn = lib ? [lib newFunctionWithName:@(r.entry_point.c_str())] : nil;
@@ -245,6 +307,7 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
                     lib_ok[sn]++;
                     id pso = nil;
                     if (stage == votv::Stage::CS) {
+                        if (fn.functionType != MTLFunctionTypeKernel) { errors["cs not a kernel function"]++; continue; }
                         pso = [dev newComputePipelineStateWithFunction:fn error:&err];
                     } else {
                         MTLRenderPipelineDescriptor* d = [MTLRenderPipelineDescriptor new];
@@ -295,7 +358,7 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
                     pso_ok[sn]++;
                     if (r.layout.argument_buffers) ab_ok[sn]++;
                 }
-                if ((i + 1) % 500 == 0)
+                if ((i + 1) % 250 == 0)
                     [self append:[NSString stringWithFormat:@"  %zu / %zu\n", i + 1, a.shaders.size()]];
             }
             NSMutableString* s = [NSMutableString string];
@@ -311,6 +374,7 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
         [self append:[NSString stringWithFormat:@"Ошибка: %s\n", e.what()]];
     }
     close(fd);
+    [NSFileManager.defaultManager removeItemAtPath:DocPath(@"probe-inflight.txt") error:nil];
     [self append:[NSString stringWithFormat:@"\nГотово за %.0f с. Лог: «Файлы» > VotV Metal Probe > metal-probe-log.txt\n", -t0.timeIntervalSinceNow]];
 }
 
