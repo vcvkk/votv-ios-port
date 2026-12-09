@@ -227,6 +227,7 @@ jobs:
           tr '\r' '\n' < "$RUNNER_TEMP/ue-setup.log" | grep -v '^Updating dependencies' | tail -5
           (cd "$dest" && ./GenerateProjectFiles.sh > "$RUNNER_TEMP/ue-gpf.log" 2>&1) || { tail -60 "$RUNNER_TEMP/ue-gpf.log"; exit 1; }
           tail -5 "$RUNNER_TEMP/ue-gpf.log"
+          python3 -I "$GITHUB_WORKSPACE/tools/ios/ue427_xcode_compat.py" "$dest" || echo "::warning::Some Xcode compat fixes did not apply (see above)."
           echo "UE_ROOT=$dest" >> "$GITHUB_ENV"
           if [ "$CACHE_HIT" != "true" ] && [ -d "$deps" ]; then
             echo "Dependency packs: $(du -sh "$deps" | cut -f1). Encrypting for the cache."
