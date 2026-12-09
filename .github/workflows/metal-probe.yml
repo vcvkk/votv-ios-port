@@ -88,6 +88,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Newest Xcode on the runner
+        # Picks the highest version installed (betas included), so a newer Xcode is used as soon as
+        # GitHub adds it to the image. On 2026-12-09 macos-15-intel had 16.0-16.4 and 26.0-26.3, no 27.
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          newest=$(ls -d /Applications/Xcode_*.app | sed -E 's#.*/Xcode_?([0-9.]*)[^/]*\.app#\1 &#' | sort -V | tail -1 | cut -d' ' -f2-)
+          sudo xcode-select -s "$newest/Contents/Developer"
+          xcodebuild -version
       - name: Build with xcrun
         run: |
           set -euo pipefail
