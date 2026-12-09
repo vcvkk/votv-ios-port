@@ -364,7 +364,18 @@ jobs:
           for f in "$UE_ROOT/Engine/Programs/UnrealBuildTool/Log_UHT.txt" "$HOME/Library/Logs/Unreal Engine/UnrealHeaderTool/"*.txt; do
             [ -f "$f" ] && { echo "== $f"; grep -E "Error|error|Warning|warning|Fatal|Assert|Signal|Crash|Exit|LogInit" "$f" | tail -80; }
           done
-          ls -la "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -i UnrealHeaderTool || true
+          # UBT reports a UHT crash only as "CrashOrAssert": run it again by hand to see why.
+          uht="$UE_ROOT/Engine/Binaries/Mac/UnrealHeaderTool"
+          for m in "$UE_ROOT"/Engine/Intermediate/Build/IOS/*/*/*.uhtmanifest; do
+            [ -x "$uht" ] && [ -f "$m" ] || continue
+            echo "== UnrealHeaderTool rerun: $m"
+            t=$(basename "$m" .uhtmanifest)
+            ( "$uht" "$t" "$m" -LogCmds="loginit warning, logexit warning, logdatabase error" -Unattended -WarningsAsErrors -stdout -FullStdOutLogOutput 2>&1; echo "exit code $?" ) | tail -120 || true
+            break
+          done
+          for r in $(ls -t "$HOME"/Library/Logs/DiagnosticReports/UnrealHeaderTool* /Library/Logs/DiagnosticReports/UnrealHeaderTool* 2>/dev/null | head -1); do
+            echo "== crash report $r"; head -c 6000 "$r"; echo
+          done
           df -h "$RUNNER_TEMP" || true
 
       - name: Import signing material
