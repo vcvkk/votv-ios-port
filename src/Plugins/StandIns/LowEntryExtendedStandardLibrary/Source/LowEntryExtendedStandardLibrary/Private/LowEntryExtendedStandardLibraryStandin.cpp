@@ -234,7 +234,8 @@ namespace
 
 	FString JavaStyleToUnreal(const FString& Format)
 	{
-		static const TPair<const TCHAR*, const TCHAR*> Tokens[] = {
+		struct FToken { const TCHAR* Key; const TCHAR* Value; };
+		static const FToken Tokens[] = {
 			{ TEXT("yyyy"), TEXT("%Y") }, { TEXT("yy"), TEXT("%y") }, { TEXT("MM"), TEXT("%m") }, { TEXT("dd"), TEXT("%d") },
 			{ TEXT("HH"), TEXT("%H") }, { TEXT("hh"), TEXT("%I") }, { TEXT("mm"), TEXT("%M") }, { TEXT("ss"), TEXT("%S") },
 			{ TEXT("SSS"), TEXT("%s") }, { TEXT("a"), TEXT("%p") } };

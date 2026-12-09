@@ -343,8 +343,9 @@ jobs:
             sudo tee "$bin/clang" > /dev/null <<'SH'
           #!/bin/bash
           exec -a "$0" "$(dirname "$0")/clang-ue-real" "$@" \
-            -ftrivial-auto-var-init=zero \
+            -ftrivial-auto-var-init=zero -ferror-limit=0 \
             -Wno-unknown-warning-option -Wno-unused-command-line-argument \
+            -Wno-unused-function -Wno-unused-const-variable -Wno-unused-private-field -Wno-unused-lambda-capture \
             -Wno-deprecated-builtins -Wno-bitwise-instead-of-logical -Wno-unused-but-set-variable \
             -Wno-deprecated-copy -Wno-deprecated-copy-with-user-provided-copy -Wno-unqualified-std-cast-call \
             -Wno-null-pointer-subtraction -Wno-invalid-unevaluated-string -Wno-deprecated-declarations \

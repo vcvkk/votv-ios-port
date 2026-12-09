@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "VotVAndroidLogCompat.h"
 
 class APlayerController;
 class UMaterialInterface;

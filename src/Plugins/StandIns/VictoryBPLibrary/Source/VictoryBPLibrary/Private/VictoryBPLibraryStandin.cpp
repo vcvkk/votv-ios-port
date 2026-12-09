@@ -400,6 +400,18 @@ void UVictoryBPFunctionLibrary::VictorySimulateKeyPress(APlayerController* ThePC
 
 // ---------------------------------------------------------------- widgets
 
+namespace
+{
+	// UPanelWidget::InsertChildAt is editor-only in 4.27, so reach the protected slot list the legal way:
+	// a member pointer formed inside a derived class. The struct is never instantiated.
+	struct FPanelAccess : public UPanelWidget
+	{
+		static TArray<UPanelSlot*>& GetSlots(UPanelWidget* P) { return P->*(&FPanelAccess::Slots); }
+		static void SlotAdded(UPanelWidget* P, UPanelSlot* S) { (P->*(&FPanelAccess::OnSlotAdded))(S); }
+		static void SlotRemoved(UPanelWidget* P, UPanelSlot* S) { (P->*(&FPanelAccess::OnSlotRemoved))(S); }
+	};
+}
+
 UPanelSlot* UVictoryBPFunctionLibrary::InsertChildAt(UWidget* Parent, int32 Index, UWidget* Content)
 {
 	UPanelWidget* Panel = Cast<UPanelWidget>(Parent);
@@ -407,7 +419,30 @@ UPanelSlot* UVictoryBPFunctionLibrary::InsertChildAt(UWidget* Parent, int32 Inde
 	{
 		return nullptr;
 	}
-	return Panel->InsertChildAt(FMath::Clamp(Index, 0, Panel->GetChildrenCount()), Content);
+	const int32 Target = FMath::Clamp(Index, 0, Panel->GetChildrenCount());
+	UPanelSlot* NewSlot = Panel->AddChild(Content);
+	if (!NewSlot)
+	{
+		return nullptr;
+	}
+	TArray<UPanelSlot*>& Slots = FPanelAccess::GetSlots(Panel);
+	const int32 From = Slots.IndexOfByKey(NewSlot);
+	if (From == INDEX_NONE || From == Target)
+	{
+		return NewSlot;
+	}
+	// Re-sync the live Slate children of the moved range so the new order shows without a rebuild.
+	for (int32 i = Target; i < Slots.Num(); ++i)
+	{
+		FPanelAccess::SlotRemoved(Panel, Slots[i]);
+	}
+	Slots.RemoveAt(From);
+	Slots.Insert(NewSlot, Target);
+	for (int32 i = Target; i < Slots.Num(); ++i)
+	{
+		FPanelAccess::SlotAdded(Panel, Slots[i]);
+	}
+	return NewSlot;
 }
 
 void UVictoryBPFunctionLibrary::WidgetGetChildrenOfClass(UWidget* ParentWidget, TArray<UUserWidget*>& ChildWidgets, TSubclassOf<UUserWidget> WidgetClass, bool bImmediateOnly)

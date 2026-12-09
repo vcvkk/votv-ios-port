@@ -14,9 +14,9 @@ DEFINE_LOG_CATEGORY_STATIC(LogLowEntryEncryptionStandin, Log, All);
 namespace
 {
 	// Layout before encryption: [uint32 length, little endian][data][SHA-256 of data, if hashed][zero padding to 16].
-	FAESKey KeyFrom(const TArray<uint8>& Key)
+	FAES::FAESKey KeyFrom(const TArray<uint8>& Key)
 	{
-		FAESKey Out;
+		FAES::FAESKey Out;
 		StandinSha2::Sha256(Key.GetData(), Key.Num(), Out.Key);
 		return Out;
 	}

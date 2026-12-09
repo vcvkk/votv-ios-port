@@ -76,7 +76,7 @@ namespace
 			const FVector N = FVector::CrossProduct(C - A, B - A);
 			D.Normals[D.Tris[t]] += N; D.Normals[D.Tris[t + 1]] += N; D.Normals[D.Tris[t + 2]] += N;
 		}
-		for (FVector& N : D.Normals) { N = N.GetSafeNormal(SMALL_NUMBER, FVector::UpVector); }
+		for (FVector& N : D.Normals) { N = N.IsNearlyZero(SMALL_NUMBER) ? FVector::UpVector : N.GetSafeNormal(); }
 	}
 }
 
@@ -270,7 +270,7 @@ void UMeshOpsPluginBPLibrary::GetPixelsFromTexture(UObject* WorldContextObject, 
 	Out.Reset();
 	if (Tex->GetPixelFormat() != PF_B8G8R8A8) { MESHOPS_TODO_STUB("GetPixelsFromTexture (compressed texture)"); return; }
 	FTexture2DMipMap& Mip = Tex->PlatformData->Mips[0];
-	const FColor* Src = static_cast<const FColor*>(Mip.BulkData.LockReadOnly());
+	const FColor* Src = reinterpret_cast<const FColor*>(Mip.BulkData.LockReadOnly());
 	if (Src)
 	{
 		Out.Reserve(Mip.SizeX * Mip.SizeY);

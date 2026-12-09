@@ -587,6 +587,28 @@ void FMobileTouchInput::SetActionKey(APlayerController* PC, int32 Index, bool bD
 			}
 		}
 	}
+	else if (Button.Key == EKeys::LeftControl || Button.Key == EKeys::X)
+	{
+		// Crouch (Ctrl) and zoom (X) can be hold or toggle, per the touch settings panel.
+		const bool bCrouch = Button.Key == EKeys::LeftControl;
+		const bool bToggle = bCrouch ? bToggleCrouch : bToggleZoom;
+		bool& bToggled = bCrouch ? bCrouchToggled : bZoomToggled;
+		bool& bKeyDown = bCrouch ? bCrouchKeyDown : bZoomKeyDown;
+		Button.bDown = bDown;
+		if (bToggle)
+		{
+			if (bChanged && bDown)
+			{
+				bToggled = !bToggled;
+				SetKey(PC, Button.Key, bToggled, bKeyDown);
+			}
+		}
+		else
+		{
+			bToggled = false;
+			SetKey(PC, Button.Key, bDown, bKeyDown);
+		}
+	}
 	else { SetKey(PC, Button.Key, bDown, Button.bDown); }
 	if (bChanged && Button.Widget.IsValid())
 	{

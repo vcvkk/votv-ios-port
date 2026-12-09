@@ -761,6 +761,7 @@ void TickMotionSample(UWorld* World, double Now)
 }
 #endif
 
+#if PLATFORM_ANDROID
 void WritePerfLine(const FString& Line, bool bTruncate = false)
 {
 	FTCHARToUTF8 Utf8(*Line);
@@ -1246,6 +1247,8 @@ void UpdateVotVPerfTelemetry(UWorld& World, const FMobileRenderCandidates& Candi
 		WritePerfLine(FString::Printf(TEXT("VotVPerf_TickActors: uniqueClasses=%d top=[%s]"), Sorted.Num(), *TopTickers));
 	}
 }
+
+#endif // PLATFORM_ANDROID (budget helpers; iOS keeps the engine defaults for now)
 
 void ResetMobileWorldBudget()
 {
