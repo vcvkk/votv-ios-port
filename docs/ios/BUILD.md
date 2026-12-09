@@ -84,11 +84,15 @@
 |---|---|---|
 | `IOS_RUNNER_LABELS` | variable | метки раннера, например `["self-hosted","macOS"]` для хакинтоша. По умолчанию `["macos-15-intel"]` |
 | `UE_ROOT` | variable | путь к UE 4.27 на self-hosted раннере |
+| `UE_SOURCE_TOKEN` | secret | токен GitHub (classic PAT, scope `repo`) аккаунта с доступом к EpicGames/UnrealEngine. Сборка сама клонирует тег 4.27, запускает `Setup.sh` и `GenerateProjectFiles.sh`. Исходники остаются только во временной папке раннера |
+| `UE_SOURCE_TAG` | variable | необязательно: тег движка, по умолчанию `4.27.2-release` |
 | `UE427_ENGINE_ARCHIVE_URL` | secret | вместо `UE_ROOT`: приватная временная ссылка на архив твоей сборки движка |
 | `VOTV_PLUGINS_ARCHIVE_URL` | secret | приватная ссылка на архив сторонних плагинов (папки плагинов в корне) |
 | `IOS_CERT_P12_BASE64` | secret | base64 сертификата с ключом (.p12) |
 | `IOS_CERT_PASSWORD` | secret | пароль .p12 |
 | `IOS_PROVISION_PROFILE_BASE64` | secret | base64 профиля .mobileprovision |
+
+Проверить токен без сборки: Actions → iOS test build → Run workflow → галочка `engine_access_check`. Задача на Ubuntu делает только `git ls-remote` по тегу и пишет «Access OK» или что не так.
 
 Из раннеров GitHub на macOS этому репозиторию стартуют `macos-15-intel` и `macos-15` (проверено 8 декабря 2026, подробности в `IPA-ACTIONS.md`). На обоих только Xcode 16+ и 26.x, новее, чем поддерживает 4.27, так что сборка движка там, скорее всего, потребует патчей UBT. Self-hosted раннер с Xcode 13 этого избегает. Движок и плагины по EULA/лицензиям не выкладывать публично, только приватные ссылки.
 
