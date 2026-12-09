@@ -2105,10 +2105,10 @@ private:
 			bLoadMapPausedWatchdog = false;
 		}
 		FMobileHangStage HangStage("PostLoadMap");
-#if PLATFORM_ANDROID
 		const FString LoadedShortName = LoadedWorld ? LoadedWorld->GetName() : FString();
 		const bool bLoadedMenuOrPreLoad = LoadedShortName.Equals(TEXT("preLoad"), ESearchCase::IgnoreCase) ||
 			LoadedShortName.Equals(TEXT("menu"), ESearchCase::IgnoreCase);
+#if PLATFORM_ANDROID
 		const bool bLowRamPostLoad = IsMobileLowRamModeActive();
 		FPlatformAtomics::AtomicStore(&GDeferCatalogPhysicsMeshes, bLoadedMenuOrPreLoad ? 1 : 0);
 		if (LoadedWorld && LoadedWorld->IsGameWorld())

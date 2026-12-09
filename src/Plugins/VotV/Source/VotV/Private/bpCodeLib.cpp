@@ -540,7 +540,7 @@ void UbpCodeLib::rugGen(AActor* owner, int32 size_X, int32 size_Y, float size, f
 		const FVector N = FVector::CrossProduct(verts[tris[t + 2]] - verts[tris[t]], verts[tris[t + 1]] - verts[tris[t]]);
 		normals[tris[t]] += N; normals[tris[t + 1]] += N; normals[tris[t + 2]] += N;
 	}
-	for (FVector& N : normals) { N = N.GetSafeNormal(SMALL_NUMBER, FVector::UpVector); if (N.Z < 0.f) { N = -N; } }
+	for (FVector& N : normals) { N = N.IsNearlyZero(SMALL_NUMBER) ? FVector::UpVector : N.GetSafeNormal(); if (N.Z < 0.f) { N = -N; } }
 }
 
 void UbpCodeLib::scrapingMath(UPrimitiveComponent* component, FHitResult hit, UAudioComponent* audio, bool& canScrape,

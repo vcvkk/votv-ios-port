@@ -38,13 +38,15 @@
 #include "UObject/UObjectIterator.h"
 #include "UObject/UnrealType.h"
 
-#if PLATFORM_ANDROID
-#include "Android/AndroidJavaEnv.h"
-#include "Android/AndroidWindow.h"
+#if PLATFORM_ANDROID || PLATFORM_IOS
 #include "Async/Async.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Misc/CoreDelegates.h"
 #include "Widgets/SViewport.h"
+#endif
+#if PLATFORM_ANDROID
+#include "Android/AndroidJavaEnv.h"
+#include "Android/AndroidWindow.h"
 #include <jni.h>
 #if UE_BUILD_SHIPPING
 #include <android/log.h>
@@ -71,7 +73,7 @@ const FMobilePresetDefaults PresetDefaults[] = {
 	// 2: Original (restores PC-like visuals within mobile memory safety caps)
 	{1.00f, 3, 1.00f, 3, 2, 2},
 };
-#if PLATFORM_ANDROID
+#if PLATFORM_ANDROID || PLATFORM_IOS // iOS port: platform-neutral helpers; JNI parts below stay Android-only
 const TCHAR* Section = TEXT("VotVMobile.Graphics");
 const int32 CurrentBudgetVersion = 10;
 UFunction* CreateFunction = nullptr;
@@ -654,6 +656,10 @@ void ReleaseScalabilityOverridesToScalability()
 void ApplyWindowPreferredRefreshRate(int32 TargetFps)
 {
 	if (TargetFps <= 0 || AppliedWindowRefreshFps == TargetFps) { return; }
+#if !PLATFORM_ANDROID
+	// iOS: no Activity; the frame pacer (ApplyRequestedFramePace) drives CADisplayLink instead.
+	AppliedWindowRefreshFps = TargetFps;
+#else
 	JNIEnv* Env = AndroidJavaEnv::GetJavaEnv(true);
 	jobject Activity = AndroidJavaEnv::GetGameActivityThis();
 	if (!Env || !Activity) { return; }
@@ -678,6 +684,7 @@ void ApplyWindowPreferredRefreshRate(int32 TargetFps)
 		#endif
 		}
 	}
+#endif
 }
 
 void ApplyRequestedFramePace()
@@ -939,6 +946,10 @@ void ApplyCutoutSetting()
 	{
 		return;
 	}
+#if !PLATFORM_ANDROID
+	// iOS: safe-area handling is done by the IOS launch settings; nothing to toggle at runtime.
+	AppliedCutoutState = DesiredState;
+#else
 	JNIEnv* Env = AndroidJavaEnv::GetJavaEnv(true);
 	jobject Activity = AndroidJavaEnv::GetGameActivityThis();
 	if (!Env || !Activity)
@@ -969,6 +980,7 @@ void ApplyCutoutSetting()
 		#endif
 		}
 	}
+#endif
 }
 
 void ApplyMenuBorderSettings(const FMobileRenderCandidates& Candidates)

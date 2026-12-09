@@ -119,7 +119,7 @@ inline bool SanitizeAdrenoSampleMaskSpirv(
 	TSet<uint32> InAcs;
 	TSet<uint32> OutAcs;
 	TSet<uint32> NeededElTypes;
-	TMap<size_t, uint32> LoadTargets;
+	TMap<uint64, uint32> LoadTargets; // uint64, not size_t: on Apple size_t is unsigned long and GetTypeHash is ambiguous
 
 	Index = 5;
 	while (Index < ValidEndWord)

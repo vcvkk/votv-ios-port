@@ -107,6 +107,10 @@ private:
 	bool bRight = false;
 	bool bJoystickSprinting = false;
 	bool bSprintKeyDown = false;
+	bool bCrouchKeyDown = false;
+	bool bZoomKeyDown = false;
+	bool bCrouchToggled = false;
+	bool bZoomToggled = false;
 	bool bDraggingJoystick = false;
 	int32 JoystickDragPointer = INDEX_NONE;
 	int32 JoystickDragUser = INDEX_NONE;
@@ -210,6 +214,9 @@ private:
 	float WheelRate = 5.0f;
 	bool bInvertLookY = false;
 	bool bShowExtraActions = false;
+	bool bToggleCrouch = true;
+	bool bToggleZoom = true;
+	bool bAutoAtvUi = true;
 	TSharedRef<FMobileGraphicsSettings> PendingGraphics = MakeShared<FMobileGraphicsSettings>();
 	TSharedRef<bool> AliveFlag = MakeShared<bool>(true);
 	float HudRefreshElapsed = 1.0f;
