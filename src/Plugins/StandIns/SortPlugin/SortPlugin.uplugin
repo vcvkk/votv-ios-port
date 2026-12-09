@@ -1,0 +1,17 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.10.0_2-standin.1",
+	"FriendlyName": "SortPlugin (stand-in)",
+	"Description": "Clean-room stand-in for the third-party plugin SortPlugin: only the /Script/SortPlugin symbols VotV 0.10.0_2 content imports. Replace with the real plugin if you have it.",
+	"Category": "VotV",
+	"CreatedBy": "votv-ios-port",
+	"CanContainContent": false,
+	"Modules": [
+		{
+			"Name": "SortPlugin",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

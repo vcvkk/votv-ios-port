@@ -28,6 +28,10 @@
 | `MagicNode` | Win | C++-ноды в редакторе | **disable** (как в Android-порте) + замена `MagicNodeRuntime` в `VotVPluginStubs`: от `UMagicNode` наследуются ноды `mn_*__CPP` модуля VotV | замена в репо, не компилировалась |
 | `ElectronicNodes` | только редактор | раскладка нод | не нужен в рантайме | в `-DisablePlugins` |
 
-## Другие плагины из `src/VotV.uproject`, которых нет в репо
+## Остальные сторонние плагины: модули-замены в репо
 
-`RHIManager`, `HLSLMaterialRuntime`, `LowEntryEncryption`, `LowEntryExtendedStandardLibrary`, `RuntimeAudioImporter`, `RuntimeFilesDownloader`, `RealTimeImport`, `JSONParser`, `BlueprintFileUtils`, `SortPlugin`, `VictoryBPLibrary`, `FileSDK` и `VotV`. Их нужно положить в `src/Plugins/` из своих источников. `RHIManager` знает только DX11/DX12/Vulkan (`EGraphicsRHI`), на iOS ему нужна ветка «Metal или ничего не делать». `VotV` — блокер №0, восстанавливается в репозитории (`src/Plugins/VotV`, `docs/ios/NATIVES-VotV.md`).
+`RHIManager`, `HLSLMaterialRuntime`, `LowEntryEncryption`, `LowEntryExtendedStandardLibrary`, `RuntimeAudioImporter`, `RuntimeFilesDownloader`, `RealTimeImport`, `JSONParser`, `SortPlugin`, `VictoryBPLibrary`, `FileSDK`: исходников в репо нет, но для каждого есть замена в `src/Plugins/StandIns/` с теми же именами модулей, классов и функций. Объявления сгенерированы `tools/reverse/gen_plugin_standin.py` из рефлексии exe и импортов контента, тела написаны с нуля. Что реализовано, а что заглушка: `src/Plugins/StandIns/README.md`.
+
+Поэтому секрет `VOTV_PLUGINS_ARCHIVE_URL` больше не обязателен. Если он задан и в архиве есть настоящий плагин, workflow удаляет его замену перед сборкой.
+
+`BlueprintFileUtils` — плагин движка, его не надо класть. `VotV` — блокер №0, восстанавливается в репозитории (`src/Plugins/VotV`, `docs/ios/NATIVES-VotV.md`).

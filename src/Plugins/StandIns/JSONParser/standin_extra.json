@@ -1,0 +1,4 @@
+{
+  "__includes__": ["Dom/JsonObject.h"],
+  "SJsonObject": "\t// Not reflected in the original either (PC struct is 128 bytes of native state): the parsed object.\n\tTSharedPtr<FJsonObject> Object;\n"
+}

@@ -33,3 +33,16 @@ diff -r /tmp/votv_headers src/Plugins/VotV/Source/VotV/Public
 The headers in git are exactly what `gen_headers.py` writes, so the diff shows only real interface changes.
 Function bodies in `Private/` are written from scratch from names and parameters; never paste
 disassembled or decompiled code from the exe.
+
+## gen_plugin_standin.py
+
+Writes a stand-in plugin for one third-party `/Script/<Package>`: only the classes, structs, enums and
+delegates VotV content imports, with names, flags and parameter types from the exe's reflection.
+
+    python3 -I tools/reverse/dump_votv_reflection.py <exe> <out.json> /Script/<Package>
+    python3 -I tools/reverse/gen_plugin_standin.py <out.json> <script_imports.json> <Plugin> <Module> src/Plugins/StandIns/<Plugin> [ExtraDep,...]
+
+The header is always rewritten; `.uplugin`, `Build.cs` and the `.cpp` with logging stubs only when missing
+(`STANDIN_FORCE=1` overwrites them). `<plugin_dir>/standin_extra.json` adds non-reflected members per class or
+struct (`"__includes__"` for extra headers). Wildcard parameters get `CustomThunk` + `DECLARE_FUNCTION`.
+
