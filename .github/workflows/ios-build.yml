@@ -52,6 +52,11 @@ on:
         type: choice
         options: [Development, Shipping]
         default: Development
+      target:
+        description: "VotV = the game (needs plugins archive); UE4Game = engine only, no project (toolchain test)"
+        type: choice
+        options: [VotV, UE4Game]
+        default: VotV
       package:
         description: "Also cook + stage + package an .ipa (needs signing secrets; expected to fail until blocker #0)"
         type: boolean
@@ -162,7 +167,7 @@ jobs:
               https://github.com/EpicGames/UnrealEngine.git "$dest"
             df -h "$RUNNER_TEMP" || true
             echo "Setup.sh: engine binary dependencies from Epic's CDN (large)."
-            (cd "$dest" && ./Setup.sh > "$RUNNER_TEMP/ue-setup.log" 2>&1) || { tail -40 "$RUNNER_TEMP/ue-setup.log"; exit 1; }
+            (cd "$dest" && ./Setup.sh --exclude=Win32 --exclude=Win64 --exclude=Linux --exclude=Linux32 --exclude=LinuxAArch64 --exclude=Android --exclude=HTML5 --exclude=HoloLens > "$RUNNER_TEMP/ue-setup.log" 2>&1) || { tail -40 "$RUNNER_TEMP/ue-setup.log"; exit 1; }
             tail -5 "$RUNNER_TEMP/ue-setup.log"
             (cd "$dest" && ./GenerateProjectFiles.sh > "$RUNNER_TEMP/ue-gpf.log" 2>&1) || { tail -60 "$RUNNER_TEMP/ue-gpf.log"; exit 1; }
             tail -5 "$RUNNER_TEMP/ue-gpf.log"
@@ -219,9 +224,23 @@ jobs:
           fi
 
       - name: Compile iOS target (no deploy, no signing)
+        env:
+          TARGET: ${{ inputs.target || 'VotV' }}
         run: |
           set -euo pipefail
-          "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS "$CONFIG" -project="$PROJECT" -SkipDeploy -NoHotReload -WaitMutex
+          if [ "$TARGET" = "UE4Game" ]; then
+            "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" UE4Game IOS "$CONFIG" -NoHotReload -WaitMutex
+          else
+            "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS "$CONFIG" -project="$PROJECT" -SkipDeploy -NoHotReload -WaitMutex
+          fi
+
+      - name: UBT log tail (on failure)
+        if: failure()
+        run: |
+          for f in "$HOME/Library/Logs/Unreal Engine/UnrealBuildTool/Log.txt" "$UE_ROOT/Engine/Programs/UnrealBuildTool/Log.txt"; do
+            [ -f "$f" ] && { echo "== $f"; tail -150 "$f"; }
+          done
+          df -h "$RUNNER_TEMP" || true
 
       - name: Import signing material
         if: inputs.package && env.HAS_SIGNING == 'true'
