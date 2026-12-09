@@ -178,6 +178,7 @@ jobs:
               echo "::warning::No Commit.gitdeps.xml asset on release $UE_TAG; Setup.sh may get 403 from the CDN."
             fi
             echo "Setup.sh: engine binary dependencies from Epic's CDN (large)."
+            mkdir -p "$HOME/Library/Services"   # Setup.sh copies UE4EditorServices.app there; missing on hosted runners.
             (cd "$dest" && ./Setup.sh --exclude=Win32 --exclude=Win64 --exclude=Linux --exclude=Linux32 --exclude=LinuxAArch64 --exclude=Android --exclude=HTML5 --exclude=HoloLens > "$RUNNER_TEMP/ue-setup.log" 2>&1) &
             setup_pid=$!
             # Progress once a minute, so the log does not look frozen (GitDependencies redraws one line with \r).
