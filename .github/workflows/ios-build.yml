@@ -371,6 +371,13 @@ jobs:
             echo "== UnrealHeaderTool rerun: $m"
             t=$(basename "$m" .uhtmanifest)
             ( "$uht" "$t" "$m" -LogCmds="loginit warning, logexit warning, logdatabase error" -Unattended -WarningsAsErrors -stdout -FullStdOutLogOutput 2>&1; echo "exit code $?" ) | tail -120 || true
+            # Backtrace of the crash. Source-line and disassembly display is off: no engine source in public logs.
+            echo "== lldb backtrace"
+            lldb --batch \
+              -o "settings set stop-line-count-before 0" -o "settings set stop-line-count-after 0" \
+              -o "settings set stop-disassembly-display never" \
+              -o "process handle SIGSEGV -s true -p false" -o run -k "thread backtrace -c 40" -k "register read rip rsp rdi rsi" -k "kill" \
+              -- "$uht" "$t" "$m" -Unattended -stdout 2>&1 | grep -vE '^ *[0-9]+ +[^|]*$|^-> ' | tail -90 || true
             break
           done
           for r in $(ls -t "$HOME"/Library/Logs/DiagnosticReports/UnrealHeaderTool* /Library/Logs/DiagnosticReports/UnrealHeaderTool* 2>/dev/null | head -1); do
