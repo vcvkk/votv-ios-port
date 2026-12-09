@@ -19,6 +19,8 @@
 #       (classic PAT with the "repo" scope; fine-grained tokens can't see the EpicGames org). The job then
 #       shallow-clones tag UE_SOURCE_TAG (default 4.27.2-release) into the runner's temp dir, runs Setup.sh and
 #       GenerateProjectFiles.sh, and builds from it. The source never goes into the repo, logs or artifacts.
+#       The ~20 min dependency download is cached in Actions as an AES-256 encrypted tar (key derived from the
+#       token; the repo is public and pull requests can read its cache), if it fits the 10 GB cache limit.
 #       Run the workflow with "engine_access_check" ticked to only test the token (a few seconds, ubuntu).
 #     - or secret UE427_ENGINE_ARCHIVE_URL: a private, time-limited link to YOUR OWN prebuilt engine archive
 #       (.tar.gz/.tar.zst/.zip with Engine/ at the top). Never a public mirror: engine source is under Epic's EULA.
@@ -149,49 +151,115 @@ jobs:
         if: inputs.xcode_path != ''
         run: sudo xcode-select -s "${{ inputs.xcode_path }}"
 
+      - name: "UE source: clone"
+        if: env.HAS_UE_SOURCE_TOKEN == 'true' && env.UE_ROOT == ''
+        env:
+          UE_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Epic EULA: the source stays in RUNNER_TEMP. Never upload it, never print it.
+          dest="$RUNNER_TEMP/UE_4.27"
+          auth=$(printf 'x-access-token:%s' "$UE_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          echo "Cloning EpicGames/UnrealEngine tag $UE_TAG (shallow)."
+          git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet --depth 1 --branch "$UE_TAG" \
+            https://github.com/EpicGames/UnrealEngine.git "$dest"
+          # Since 2024 the CDN refuses the dependency packs listed in the tag's own Commit.gitdeps.xml (403).
+          # Epic attaches a fixed Commit.gitdeps.xml to the GitHub release of each tag; use it when present.
+          api="https://api.github.com/repos/EpicGames/UnrealEngine"
+          asset=$(curl -fsSL -H "Authorization: Bearer $UE_TOKEN" "$api/releases/tags/$UE_TAG" \
+            | python3 -c 'import json,sys; a=[x["url"] for x in json.load(sys.stdin).get("assets",[]) if x["name"]=="Commit.gitdeps.xml"]; print(a[0] if a else "")' || true)
+          if [ -n "$asset" ]; then
+            curl -fsSL -H "Authorization: Bearer $UE_TOKEN" -H "Accept: application/octet-stream" -o "$dest/Engine/Build/Commit.gitdeps.xml" "$asset"
+            echo "Using the release's updated Commit.gitdeps.xml."
+          else
+            echo "::warning::No Commit.gitdeps.xml asset on release $UE_TAG; Setup.sh may get 403 from the CDN."
+          fi
+          echo "UE_SRC=$dest" >> "$GITHUB_ENV"
+          echo "UE_DEPS_KEY=ue427-deps-$UE_TAG-$(shasum -a 256 "$dest/Engine/Build/Commit.gitdeps.xml" | cut -c1-16)-mac-ios-v1" >> "$GITHUB_ENV"
+
+      # Engine dependency packs (Epic's, under the EULA). This repo is public and pull requests can read its
+      # Actions cache, so the cache only ever holds an AES-256 encrypted tar. The key is derived from the
+      # UE_SOURCE_TOKEN secret, which fork pull requests never get.
+      - name: "UE deps cache: restore"
+        id: depscache
+        if: env.UE_SRC != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/ue-deps.enc
+          key: ${{ env.UE_DEPS_KEY }}
+
+      - name: "UE source: Setup.sh + GenerateProjectFiles"
+        if: env.UE_SRC != ''
+        env:
+          UE_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
+          CACHE_HIT: ${{ steps.depscache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          dest="$UE_SRC"
+          enc="$RUNNER_TEMP/ue-deps.enc"
+          deps="$dest/.git/ue4-gitdeps"
+          DEPS_KEY=$(printf 'votv-ue-deps-cache:%s' "$UE_TOKEN" | shasum -a 256 | cut -d' ' -f1)
+          echo "::add-mask::$DEPS_KEY"
+          export DEPS_KEY
+          OSSL="$(brew --prefix openssl@3 2>/dev/null || true)/bin/openssl"; [ -x "$OSSL" ] || OSSL=openssl
+          if [ "$CACHE_HIT" = "true" ] && [ -f "$enc" ]; then
+            ls -lh "$enc"
+            mkdir -p "$deps"
+            if "$OSSL" enc -d -aes-256-cbc -pbkdf2 -iter 100000 -pass env:DEPS_KEY -in "$enc" | tar -xf - -C "$deps"; then
+              echo "Dependency packs restored from the encrypted cache: $(du -sh "$deps" | cut -f1)"
+            else
+              echo "::warning::Could not decrypt the dependency cache (token changed?). Downloading instead."
+              rm -rf "$deps"
+            fi
+            rm -f "$enc"
+          fi
+          echo "Setup.sh: engine binary dependencies."
+          mkdir -p "$HOME/Library/Services"   # Setup.sh copies UE4EditorServices.app there; missing on hosted runners.
+          (cd "$dest" && ./Setup.sh --exclude=Win32 --exclude=Win64 --exclude=Linux --exclude=Linux32 --exclude=LinuxAArch64 --exclude=Android --exclude=HTML5 --exclude=HoloLens > "$RUNNER_TEMP/ue-setup.log" 2>&1) &
+          setup_pid=$!
+          # Progress once a minute, so the log does not look frozen (GitDependencies redraws one line with \r).
+          while kill -0 "$setup_pid" 2>/dev/null; do
+            sleep 60
+            echo "[$(date -u +%H:%M)] $(tr '\r' '\n' < "$RUNNER_TEMP/ue-setup.log" | grep -v '^$' | tail -1 | cut -c1-160)"
+          done
+          wait "$setup_pid" || { tail -40 "$RUNNER_TEMP/ue-setup.log"; exit 1; }
+          tr '\r' '\n' < "$RUNNER_TEMP/ue-setup.log" | grep -v '^Updating dependencies' | tail -5
+          (cd "$dest" && ./GenerateProjectFiles.sh > "$RUNNER_TEMP/ue-gpf.log" 2>&1) || { tail -60 "$RUNNER_TEMP/ue-gpf.log"; exit 1; }
+          tail -5 "$RUNNER_TEMP/ue-gpf.log"
+          echo "UE_ROOT=$dest" >> "$GITHUB_ENV"
+          if [ "$CACHE_HIT" != "true" ] && [ -d "$deps" ]; then
+            echo "Dependency packs: $(du -sh "$deps" | cut -f1). Encrypting for the cache."
+            tar -cf - -C "$deps" . | "$OSSL" enc -aes-256-cbc -salt -pbkdf2 -iter 100000 -pass env:DEPS_KEY -out "$enc"
+            size=$(stat -f %z "$enc")
+            ls -lh "$enc"
+            if [ "$size" -lt 9800000000 ]; then
+              echo "UE_DEPS_SAVE=1" >> "$GITHUB_ENV"
+            else
+              echo "::warning::Encrypted dependency cache is over the 10 GB Actions cache limit; not saving it."
+              rm -f "$enc"
+            fi
+          fi
+          df -h "$RUNNER_TEMP" || true
+
+      - name: "UE deps cache: save"
+        if: env.UE_DEPS_SAVE == '1'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/ue-deps.enc
+          key: ${{ env.UE_DEPS_KEY }}
+
+      - name: "UE deps cache: free disk"
+        if: env.UE_DEPS_SAVE == '1'
+        run: rm -f "$RUNNER_TEMP/ue-deps.enc"
+
       - name: Locate Unreal Engine 4.27
         env:
           ENGINE_URL: ${{ secrets.UE427_ENGINE_ARCHIVE_URL }}
-          UE_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
         run: |
           set -euo pipefail
           if [ -n "${UE_ROOT:-}" ] && [ -x "$UE_ROOT/Engine/Build/BatchFiles/RunUAT.sh" ]; then
             echo "Using engine at UE_ROOT=$UE_ROOT"
-          elif [ "$HAS_UE_SOURCE_TOKEN" = "true" ]; then
-            # Epic EULA: the source stays in RUNNER_TEMP. Never upload it, never print it.
-            dest="$RUNNER_TEMP/UE_4.27"
-            auth=$(printf 'x-access-token:%s' "$UE_TOKEN" | base64 | tr -d '\n')
-            echo "::add-mask::$auth"
-            echo "Cloning EpicGames/UnrealEngine tag $UE_TAG (shallow)."
-            git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet --depth 1 --branch "$UE_TAG" \
-              https://github.com/EpicGames/UnrealEngine.git "$dest"
-            df -h "$RUNNER_TEMP" || true
-            # Since 2024 the CDN refuses the dependency packs listed in the tag's own Commit.gitdeps.xml (403).
-            # Epic attaches a fixed Commit.gitdeps.xml to the GitHub release of each tag; use it when present.
-            api="https://api.github.com/repos/EpicGames/UnrealEngine"
-            asset=$(curl -fsSL -H "Authorization: Bearer $UE_TOKEN" "$api/releases/tags/$UE_TAG" \
-              | python3 -c 'import json,sys; a=[x["url"] for x in json.load(sys.stdin).get("assets",[]) if x["name"]=="Commit.gitdeps.xml"]; print(a[0] if a else "")' || true)
-            if [ -n "$asset" ]; then
-              curl -fsSL -H "Authorization: Bearer $UE_TOKEN" -H "Accept: application/octet-stream" -o "$dest/Engine/Build/Commit.gitdeps.xml" "$asset"
-              echo "Using the release's updated Commit.gitdeps.xml."
-            else
-              echo "::warning::No Commit.gitdeps.xml asset on release $UE_TAG; Setup.sh may get 403 from the CDN."
-            fi
-            echo "Setup.sh: engine binary dependencies from Epic's CDN (large)."
-            mkdir -p "$HOME/Library/Services"   # Setup.sh copies UE4EditorServices.app there; missing on hosted runners.
-            (cd "$dest" && ./Setup.sh --exclude=Win32 --exclude=Win64 --exclude=Linux --exclude=Linux32 --exclude=LinuxAArch64 --exclude=Android --exclude=HTML5 --exclude=HoloLens > "$RUNNER_TEMP/ue-setup.log" 2>&1) &
-            setup_pid=$!
-            # Progress once a minute, so the log does not look frozen (GitDependencies redraws one line with \r).
-            while kill -0 "$setup_pid" 2>/dev/null; do
-              sleep 60
-              echo "[$(date -u +%H:%M)] $(tr '\r' '\n' < "$RUNNER_TEMP/ue-setup.log" | grep -v '^$' | tail -1 | cut -c1-160)"
-            done
-            wait "$setup_pid" || { tail -40 "$RUNNER_TEMP/ue-setup.log"; exit 1; }
-            tail -5 "$RUNNER_TEMP/ue-setup.log"
-            (cd "$dest" && ./GenerateProjectFiles.sh > "$RUNNER_TEMP/ue-gpf.log" 2>&1) || { tail -60 "$RUNNER_TEMP/ue-gpf.log"; exit 1; }
-            tail -5 "$RUNNER_TEMP/ue-gpf.log"
-            df -h "$RUNNER_TEMP" || true
-            echo "UE_ROOT=$dest" >> "$GITHUB_ENV"
           elif [ "$HAS_ENGINE_URL" = "true" ]; then
             dest="$RUNNER_TEMP/UE_4.27"
             mkdir -p "$dest"
@@ -242,15 +310,47 @@ jobs:
             exit 1
           fi
 
+      # UE 4.27 expects Xcode 12.5-13 (Apple clang 12-13). Hosted runners have Xcode 16+/26, whose clang turns
+      # several newer warnings into -Werror failures in engine headers. On a throwaway hosted runner, wrap the
+      # toolchain's clang so every compile also gets -Wno-* for them. Nothing in Epic's source is edited here.
+      - name: Clang wrapper for UE 4.27 on newer Xcode (hosted runners only)
+        if: runner.environment == 'github-hosted'
+        run: |
+          set -euo pipefail
+          bin="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+          if [ ! -e "$bin/clang-ue-real" ]; then
+            sudo mv "$bin/clang" "$bin/clang-ue-real"
+            sudo tee "$bin/clang" > /dev/null <<'SH'
+          #!/bin/bash
+          exec -a "$0" "$(dirname "$0")/clang-ue-real" "$@" \
+            -Wno-unknown-warning-option -Wno-unused-command-line-argument \
+            -Wno-deprecated-builtins -Wno-bitwise-instead-of-logical -Wno-unused-but-set-variable \
+            -Wno-deprecated-copy -Wno-deprecated-copy-with-user-provided-copy -Wno-unqualified-std-cast-call \
+            -Wno-null-pointer-subtraction -Wno-invalid-unevaluated-string -Wno-deprecated-declarations \
+            -Wno-single-bit-bitfield-constant-conversion -Wno-cast-function-type-mismatch \
+            -Wno-missing-template-arg-list-after-template-kw -Wno-deprecated-this-capture -Wno-vla-cxx-extension \
+            -Wno-enum-constexpr-conversion -Wno-deprecated-non-prototype -Wno-strict-prototypes \
+            -Wno-implicit-const-int-float-conversion -Wno-ordered-compare-function-pointers \
+            -Wno-c++11-narrowing-const-reference -Wno-nontrivial-memaccess -Wno-nan-infinity-disabled \
+            -Wno-dangling -Wno-incompatible-function-pointer-types -Wno-int-conversion \
+            -Wno-deprecated-enum-enum-conversion -Wno-deprecated-anon-enum-enum-conversion \
+            -Wno-unused-private-field -Wno-unused-variable -Wno-unused-function
+          SH
+            sudo chmod 755 "$bin/clang"
+          fi
+          "$bin/clang++" --version | head -1
+
       - name: Compile iOS target (no deploy, no signing)
         env:
           TARGET: ${{ inputs.target || 'VotV' }}
         run: |
           set -euo pipefail
+          # Clang's source-snippet lines ("  18 |  ...", "     |  ^") are dropped: engine source stays out of public logs.
+          strip() { grep -vE '^ *[0-9]* \| ' || true; }
           if [ "$TARGET" = "UE4Game" ]; then
-            "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" UE4Game IOS "$CONFIG" -NoHotReload -WaitMutex
+            "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" UE4Game IOS "$CONFIG" -NoHotReload -WaitMutex 2>&1 | strip
           else
-            "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS "$CONFIG" -project="$PROJECT" -SkipDeploy -NoHotReload -WaitMutex
+            "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS "$CONFIG" -project="$PROJECT" -SkipDeploy -NoHotReload -WaitMutex 2>&1 | strip
           fi
 
       - name: UBT log tail (on failure)
