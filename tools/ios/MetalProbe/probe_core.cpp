@@ -384,6 +384,9 @@ Layout remap_for_metal(std::vector<uint32_t>& w, uint32_t vertex_stream_slots) {
         r.metal_index = 0;
         r.atomic_buffer_alias = kind == "storage_texel_buffer" &&
             std::find(texel_ptr_images.begin(), texel_ptr_images.end(), v.id) != texel_ptr_images.end();
+        r.image_atomics = kind == "storage_image" &&
+            std::find(texel_ptr_images.begin(), texel_ptr_images.end(), v.id) != texel_ptr_images.end();
+        if (r.image_atomics) L.image_atomics = true;
         L.resources.push_back(r);
     }
     std::stable_sort(L.resources.begin(), L.resources.end(), [](const Resource& a, const Resource& b) {
@@ -421,7 +424,8 @@ MslResult spirv_to_msl(std::vector<uint32_t> words) {
         spirv_cross::CompilerMSL msl(std::move(words));
         auto opts = msl.get_msl_options();
         opts.platform = spirv_cross::CompilerMSL::Options::iOS;
-        opts.set_msl_version(2, 1);
+        if (out.layout.image_atomics) opts.set_msl_version(3, 1);
+        else opts.set_msl_version(2, 1);
         opts.enable_decoration_binding = true;
         opts.texture_buffer_native = true;
         opts.argument_buffers = out.layout.argument_buffers;

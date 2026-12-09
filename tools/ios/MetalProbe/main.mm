@@ -13,6 +13,7 @@
 #import <UIKit/UIKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <fcntl.h>
+#include <cctype>
 #include <cstdio>
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -181,14 +182,20 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
     if (inflight.length && prevErr.length) {
         NSArray<NSString*>* lines = [prevErr componentsSeparatedByString:@"\n"];
         NSMutableArray<NSString*>* keep = [NSMutableArray array];
-        for (NSString* l in lines)
-            if ([l rangeOfString:@"ssert" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-                [l rangeOfString:@"MTL" options:0].location != NSNotFound ||
-                [l rangeOfString:@"validat" options:NSCaseInsensitiveSearch].location != NSNotFound)
-                [keep addObject:l];
+        int tail = 0;  // Metal's failure text runs over several lines after "failed assertion"
+        for (NSString* l in lines) {
+            if ([l rangeOfString:@"failed assertion" options:NSCaseInsensitiveSearch].location != NSNotFound) tail = 8;
+            if (tail > 0 && l.length) { [keep addObject:l]; tail--; }
+        }
         NSRange r = NSMakeRange(keep.count > 12 ? keep.count - 12 : 0, MIN(keep.count, (NSUInteger)12));
         if (keep.count)
             [self append:[NSString stringWithFormat:@"Сообщение Metal перед падением:\n%@\n", [[keep subarrayWithRange:r] componentsJoinedByString:@"\n"]]];
+    }
+    NSString* ver = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
+    NSString* seen = [NSString stringWithContentsOfFile:DocPath(@"probe-version.txt") encoding:NSUTF8StringEncoding error:nil];
+    if (![ver isEqualToString:seen ?: @""]) {
+        if (!inflight.length) [fm removeItemAtPath:DocPath(@"probe-crashed.txt") error:nil];  // new build: try them again
+        [ver writeToFile:DocPath(@"probe-version.txt") atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }
     NSUInteger n = LoadCrashed().count;
     if (n) [self append:[NSString stringWithFormat:@"Шейдеров в списке пропуска после падений: %lu\n", (unsigned long)n]];
@@ -282,7 +289,8 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
             arch = arch.substr(0, arch.find('-'));
             [self append:[NSString stringWithFormat:@"\n%s: %zu шейдеров\n", arch.c_str(), a.shaders.size()]];
             // per stage: converted, library, pipeline; errors by step
-            std::map<std::string, int> msl_ok, lib_ok, pso_ok, skipped, ab_ok;
+            std::map<std::string, int> msl_ok, lib_ok, pso_ok, skipped, ab_ok, msl31;
+            MTLCompileOptions* copts31 = nil;
             std::map<std::string, int> errors;
             NSMutableSet<NSString*>* crashed = LoadCrashed();
             for (size_t i = 0; i < a.shaders.size(); i++) {
@@ -301,7 +309,17 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
                     if ([crashed containsObject:@(keybuf)]) { errors[sn + " пропущен: на нём падал прошлый запуск"]++; continue; }
                     MarkInflight(keybuf);
                     NSError* err = nil;
-                    id<MTLLibrary> lib = [dev newLibraryWithSource:@(r.msl.c_str()) options:copts error:&err];
+                    // MSL 3.1 for real texture atomics (see Layout::image_atomics); iOS 17+, so not on older phones.
+                    MTLCompileOptions* useOpts = copts;
+                    if (r.layout.image_atomics) {
+                        if (!copts31) {
+                            copts31 = [MTLCompileOptions new];
+                            copts31.languageVersion = (MTLLanguageVersion)((3 << 16) | 1);  // MTLLanguageVersion3_1, not in the iOS 16.5 SDK
+                        }
+                        useOpts = copts31;
+                        msl31[sn]++;
+                    }
+                    id<MTLLibrary> lib = [dev newLibraryWithSource:@(r.msl.c_str()) options:useOpts error:&err];
                     id<MTLFunction> fn = lib ? [lib newFunctionWithName:@(r.entry_point.c_str())] : nil;
                     if (!fn) { errors[sn + " library: " + FirstError(err)]++; continue; }
                     lib_ok[sn]++;
@@ -319,6 +337,10 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
                             }
                             d.vertexFunction = fn;
                             d.fragmentFunction = trivialFs;
+                            // Layered rendering (one-pass point-light shadows write the cube face from the VS):
+                            // Metal wants the primitive class up front. The engine's MetalRHI must do the same.
+                            if (r.msl.find("[[render_target_array_index]]") != std::string::npos)
+                                d.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
                             d.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
                             if (fn.vertexAttributes.count) {
                                 MTLVertexDescriptor* vd = [MTLVertexDescriptor vertexDescriptor];
@@ -343,9 +365,14 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
                                 if (std::regex_search(line, m, color)) {
                                     std::string t = m[1].str();
                                     int idx = std::stoi(m[2].str());
-                                    MTLPixelFormat pf = t.rfind("uint", 0) == 0 ? MTLPixelFormatRGBA32Uint
-                                                      : t.rfind("int", 0) == 0 ? MTLPixelFormatRGBA32Sint
-                                                                                : MTLPixelFormatRGBA16Float;
+                                    // A colour output needs at least as many components as its pixel format,
+                                    // so pick R / RG / RGBA by the output's width (float, float2, float3/4).
+                                    int comps = (!t.empty() && std::isdigit(static_cast<unsigned char>(t.back()))) ? t.back() - '0' : 1;
+                                    bool u = t.rfind("uint", 0) == 0 || t.rfind("ushort", 0) == 0;
+                                    bool si = !u && (t.rfind("int", 0) == 0 || t.rfind("short", 0) == 0);
+                                    MTLPixelFormat pf = comps >= 3 ? (u ? MTLPixelFormatRGBA32Uint : si ? MTLPixelFormatRGBA32Sint : MTLPixelFormatRGBA16Float)
+                                                      : comps == 2 ? (u ? MTLPixelFormatRG32Uint : si ? MTLPixelFormatRG32Sint : MTLPixelFormatRG16Float)
+                                                                   : (u ? MTLPixelFormatR32Uint : si ? MTLPixelFormatR32Sint : MTLPixelFormatR16Float);
                                     if (idx < 8) d.colorAttachments[idx].pixelFormat = pf;
                                 } else if (line.find("[[depth(") != std::string::npos) {
                                     d.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
@@ -365,9 +392,10 @@ static MTLVertexFormat VertexFormatFor(MTLDataType t) {
             for (const char* sn : {"vs", "ps", "cs"})
                 [s appendFormat:@"  %s: MSL %d, библиотека %d, пайплайн %d\n", sn, msl_ok[sn], lib_ok[sn], pso_ok[sn]];
             for (auto& kv : ab_ok) [s appendFormat:@"  из них с argument buffers (%s): %d\n", kv.first.c_str(), kv.second];
+            for (auto& kv : msl31) [s appendFormat:@"  из них на MSL 3.1 ради атомиков в текстурах (%s): %d\n", kv.first.c_str(), kv.second];
             for (auto& kv : skipped) [s appendFormat:@"  пропущено %s: %d\n", kv.first.c_str(), kv.second];
             if (errors.empty()) [s appendString:@"  ошибок нет\n"];
-            for (auto& kv : errors) [s appendFormat:@"  ошибка x%d: %s\n", kv.second, kv.first.c_str()];
+            for (auto& kv : errors) [s appendFormat:@"  ошибка x%d: %@\n", kv.second, @(kv.first.c_str())];  // UTF-8, %s is not
             [self append:s];
         }
     } catch (const std::exception& e) {

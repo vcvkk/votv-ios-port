@@ -82,6 +82,7 @@ struct Resource {
     uint32_t binding;
     uint32_t metal_index;
     bool atomic_buffer_alias;
+    bool image_atomics = false;  // storage_image (not a texel buffer) used with atomics
 };
 
 struct Layout {
@@ -90,6 +91,11 @@ struct Layout {
     std::map<std::string, uint32_t> counts;  // next free index per table
     std::map<std::string, uint32_t> over_limit;
     bool argument_buffers = false;
+    // Some storage image is used with atomics. Before MSL 3.1 SPIRV-Cross emulates that with a device
+    // buffer aliasing the texture, which only works for a texture made from a buffer; an iPhone 17 Pro
+    // (iOS 27 beta) aborts in compute pipeline validation on such a shader. MSL 3.1 has real texture
+    // atomics (iOS 17+), so spirv_to_msl uses it for these shaders.
+    bool image_atomics = false;
 };
 
 // Same rules as tools/shaders/metal_remap.py. Rewrites the Binding decorations of `words` in place.
@@ -104,7 +110,7 @@ struct MslResult {
     Layout layout;
 };
 
-// SPIR-V -> MSL 2.1 for iOS with the Metal layout above.
+// SPIR-V -> MSL for iOS with the Metal layout above: MSL 2.1, or 3.1 when layout.image_atomics.
 MslResult spirv_to_msl(std::vector<uint32_t> words);
 
 }  // namespace votv
