@@ -314,6 +314,8 @@ jobs:
       # UE 4.27 expects Xcode 12.5-13 (Apple clang 12-13). Hosted runners have Xcode 16+/26, whose clang turns
       # several newer warnings into -Werror failures in engine headers. On a throwaway hosted runner, wrap the
       # toolchain's clang so every compile also gets -Wno-* for them. Nothing in Epic's source is edited here.
+      # -ftrivial-auto-var-init=zero: 4.27 reads some never-initialized stack members that old clang happened
+      # to leave zeroed (UnrealHeaderTool crashed in FMacPlatformGPUManager on a VM runner without that).
       - name: Clang wrapper for UE 4.27 on newer Xcode (hosted runners only)
         if: runner.environment == 'github-hosted'
         run: |
@@ -324,6 +326,7 @@ jobs:
             sudo tee "$bin/clang" > /dev/null <<'SH'
           #!/bin/bash
           exec -a "$0" "$(dirname "$0")/clang-ue-real" "$@" \
+            -ftrivial-auto-var-init=zero \
             -Wno-unknown-warning-option -Wno-unused-command-line-argument \
             -Wno-deprecated-builtins -Wno-bitwise-instead-of-logical -Wno-unused-but-set-variable \
             -Wno-deprecated-copy -Wno-deprecated-copy-with-user-provided-copy -Wno-unqualified-std-cast-call \
