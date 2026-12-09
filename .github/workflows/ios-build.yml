@@ -166,6 +166,17 @@ jobs:
             git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet --depth 1 --branch "$UE_TAG" \
               https://github.com/EpicGames/UnrealEngine.git "$dest"
             df -h "$RUNNER_TEMP" || true
+            # Since 2024 the CDN refuses the dependency packs listed in the tag's own Commit.gitdeps.xml (403).
+            # Epic attaches a fixed Commit.gitdeps.xml to the GitHub release of each tag; use it when present.
+            api="https://api.github.com/repos/EpicGames/UnrealEngine"
+            asset=$(curl -fsSL -H "Authorization: Bearer $UE_TOKEN" "$api/releases/tags/$UE_TAG" \
+              | python3 -c 'import json,sys; a=[x["url"] for x in json.load(sys.stdin).get("assets",[]) if x["name"]=="Commit.gitdeps.xml"]; print(a[0] if a else "")' || true)
+            if [ -n "$asset" ]; then
+              curl -fsSL -H "Authorization: Bearer $UE_TOKEN" -H "Accept: application/octet-stream" -o "$dest/Engine/Build/Commit.gitdeps.xml" "$asset"
+              echo "Using the release's updated Commit.gitdeps.xml."
+            else
+              echo "::warning::No Commit.gitdeps.xml asset on release $UE_TAG; Setup.sh may get 403 from the CDN."
+            fi
             echo "Setup.sh: engine binary dependencies from Epic's CDN (large)."
             (cd "$dest" && ./Setup.sh --exclude=Win32 --exclude=Win64 --exclude=Linux --exclude=Linux32 --exclude=LinuxAArch64 --exclude=Android --exclude=HTML5 --exclude=HoloLens > "$RUNNER_TEMP/ue-setup.log" 2>&1) || { tail -40 "$RUNNER_TEMP/ue-setup.log"; exit 1; }
             tail -5 "$RUNNER_TEMP/ue-setup.log"
