@@ -21,6 +21,13 @@ FIXES = [
         re.compile(r"^([ \t]*)((?:COREUOBJECT_API[ \t]+)?FArchive[ \t]*&[ \t]*Serialize[ \t]*\([ \t]*FArchive[ \t]*&)", re.M),
         lambda m: f"public: // {MARK}\n{m.group(1)}{m.group(2)}",
     ),
+    (
+        "Engine/Source/Runtime/Core/Private/GenericPlatform/GenericPlatformCrashContext.cpp",
+        "hosted macOS VM: FMacPlatformGPUManager crashes (objc_retain on a freed GPU-descriptor string) when "
+        "the crash context asks for the GPU brand at startup of every tool; the brand is only crash-report text",
+        re.compile(r"FPlatformMisc::GetPrimaryGPUBrand\(\)"),
+        lambda m: f'FString(TEXT("Unknown")) /* {MARK} */',
+    ),
 ]
 
 
