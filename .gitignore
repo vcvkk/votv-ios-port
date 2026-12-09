@@ -54,6 +54,8 @@ __pycache__/
 # Reconstructed /Script/VotV module (interface from the exe's reflection, clean-room bodies) is tracked.
 !/src/Plugins/VotV/
 !/src/Plugins/VotVPluginStubs/
+# Clean-room stand-ins for the 11 third-party plugins VotV content calls (tools/reverse/gen_plugin_standin.py).
+!/src/Plugins/StandIns/
 # Gitignore cannot filter by size. scripts/check_repository.ps1 enforces 10 MiB.
 # iOS port: keep the hand-written iOS build files (entitlements), still ignore everything else under Build/.
 !/src/Build/

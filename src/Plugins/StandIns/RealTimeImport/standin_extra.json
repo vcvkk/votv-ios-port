@@ -1,0 +1,5 @@
+{
+  "RealTimeImportAsyncNodeLoadFile": "\t// Not reflected: the request, kept until Activate.\n\tERTIDirectoryType DirectoryType = ERTIDirectoryType::E_gd;\n\tFString FilePath;\n\tvirtual void Activate() override;\n",
+  "RealTimeImportAsyncNodeLoadImageBytes": "\t// Not reflected: the request, kept until Activate.\n\tFString Name;\n\tTArray<uint8> Bytes;\n\tTEnumAsByte<TextureCompressionSettings> CompressionSettings = TC_Default;\n\tbool bSRGB = true;\n\tbool bCreateMipMaps = false;\n\tERTIERGBFormat RgbFormat = ERTIERGBFormat::E_auto;\n\tvirtual void Activate() override;\n",
+  "RealTimeImportAsyncNodeSaveFile": "\t// Not reflected: the request, kept until Activate.\n\tERTIDirectoryType DirectoryType = ERTIDirectoryType::E_gd;\n\tFString FilePath;\n\tTArray<uint8> Bytes;\n\tbool bCreateDirectories = false;\n\tbool bOverwriteFile = false;\n\tvirtual void Activate() override;\n"
+}

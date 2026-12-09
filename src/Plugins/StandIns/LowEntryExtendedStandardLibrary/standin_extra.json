@@ -1,0 +1,3 @@
+{
+  "LowEntryByteDataReader": "\t// Not reflected: the bytes being read and the read position.\n\tTArray<uint8> Bytes;\n\tint32 Position = 0;\n"
+}

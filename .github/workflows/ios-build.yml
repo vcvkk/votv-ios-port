@@ -29,9 +29,10 @@
 #       but has ~44 GB free; macos-14 is refused ("configuration not supported"), *-large needs paid billing.
 #       Both hosted images only have Xcode 16+, newer than 4.27 supports (12.5-13.x): expect UBT/clang
 #       version errors there until the engine is patched; a self-hosted Mac with Xcode 13 avoids that.
-#   Third-party plugins (src/Plugins is git-ignored): secret VOTV_PLUGINS_ARCHIVE_URL, a private link to an
-#     archive whose top level is the plugin folders (FileSDK/, VictoryBPLibrary/, RHIManager/, ...).
-#     On a self-hosted runner you can instead keep them in the checkout's src/Plugins and skip the secret.
+#   Third-party plugins: not needed. src/Plugins/StandIns holds clean-room stand-ins for all 11 plugins VotV content
+#     calls (same module, class and function names). Optional secret VOTV_PLUGINS_ARCHIVE_URL, a private link to an
+#     archive whose top level is real plugin folders (FileSDK/, VictoryBPLibrary/, ...): each real plugin found there
+#     replaces its stand-in. On a self-hosted runner you can instead drop real plugins into src/Plugins.
 #   Signing (only for package=true), added as repository secrets, never as files in the repo:
 #     IOS_CERT_P12_BASE64           base64 of your signing certificate + private key (.p12)
 #     IOS_CERT_PASSWORD             password of that .p12
@@ -285,6 +286,22 @@ jobs:
           tar -xf "$RUNNER_TEMP/plugins.archive" -C src/Plugins
           rm -f "$RUNNER_TEMP/plugins.archive"
           ls src/Plugins
+
+      - name: "Third-party plugins: real copy or stand-in"
+        run: |
+          set -euo pipefail
+          git diff --quiet -- src/Plugins/StandIns || { echo "::error::src/Plugins/StandIns differs from git (overwritten by the plugins archive?)."; exit 1; }
+          for dir in src/Plugins/StandIns/*/; do
+            p="$(basename "$dir")"
+            # A real plugin of that name, or one that declares a module of that name (HLSLMaterial -> HLSLMaterialRuntime).
+            real="$(find src/Plugins -name '*.uplugin' -not -path 'src/Plugins/StandIns/*' \( -name "$p.uplugin" -o -exec grep -qE "\"Name\"[[:space:]]*:[[:space:]]*\"$p\"" {} \; \) -print | head -n 1)"
+            if [ -n "$real" ]; then
+              echo "::notice::$p: using the real plugin at ${real%/*}, stand-in removed"
+              rm -rf "src/Plugins/StandIns/$p"
+            else
+              echo "$p: stand-in"
+            fi
+          done
 
       - name: VotV native module (blocker 0, reconstructed, in git)
         run: |
