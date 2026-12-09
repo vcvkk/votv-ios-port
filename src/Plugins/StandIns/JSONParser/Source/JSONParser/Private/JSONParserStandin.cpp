@@ -15,7 +15,7 @@ DEFINE_LOG_CATEGORY_STATIC(LogJSONParserStandin, Log, All);
 
 namespace
 {
-	const FString PaddingKey;
+	const FString PaddingKey = FString();
 
 	TSharedPtr<FJsonObject> ObjOf(const FSJsonObject& In)
 	{
