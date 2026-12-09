@@ -28,6 +28,13 @@ FIXES = [
         re.compile(r"FPlatformMisc::GetPrimaryGPUBrand\(\)"),
         lambda m: f'FString(TEXT("Unknown")) /* {MARK} */',
     ),
+    (
+        "Engine/Source/Runtime/Core/Private/Mac/MacPlatformMisc.cpp",
+        "same crash, also reached from FMacApplicationInfo::Init: GetPrimaryGPUBrand returns Unknown "
+        "without enumerating GPUs",
+        re.compile(r"(FString[ \t]+FMacPlatformMisc::GetPrimaryGPUBrand[ \t]*\([ \t]*\)[ \t\r\n]*\{)"),
+        lambda m: f'{m.group(1)}\n\treturn FString(TEXT("Unknown")); // {MARK}\n',
+    ),
 ]
 
 
