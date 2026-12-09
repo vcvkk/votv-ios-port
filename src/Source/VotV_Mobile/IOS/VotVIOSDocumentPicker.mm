@@ -50,22 +50,25 @@ namespace
 		{
 			return false;
 		}
-		@try
+		// NSError-based NSFileHandle API (iOS 13+): UE builds without ObjC exceptions, so no @try here.
+		NSError* Err = nil;
+		if (![Handle seekToOffset:(unsigned long long)(Size - Tail) error:&Err])
 		{
-			[Handle seekToFileOffset:(unsigned long long)(Size - Tail)];
-			NSData* Data = [Handle readDataOfLength:(NSUInteger)Tail];
-			const uint8* Bytes = (const uint8*)Data.bytes;
-			for (NSUInteger i = 0; i + 4 <= Data.length; ++i)
-			{
-				const uint32 V = (uint32)Bytes[i] | ((uint32)Bytes[i + 1] << 8) | ((uint32)Bytes[i + 2] << 16) | ((uint32)Bytes[i + 3] << 24);
-				if (V == GVotVPakMagic)
-				{
-					return true;
-				}
-			}
+			return false;
 		}
-		@catch (NSException*)
+		NSData* Data = [Handle readDataUpToLength:(NSUInteger)Tail error:&Err];
+		if (Data == nil)
 		{
+			return false;
+		}
+		const uint8* Bytes = (const uint8*)Data.bytes;
+		for (NSUInteger i = 0; i + 4 <= Data.length; ++i)
+		{
+			const uint32 V = (uint32)Bytes[i] | ((uint32)Bytes[i + 1] << 8) | ((uint32)Bytes[i + 2] << 16) | ((uint32)Bytes[i + 3] << 24);
+			if (V == GVotVPakMagic)
+			{
+				return true;
+			}
 		}
 		return false;
 	}
@@ -209,15 +212,8 @@ typedef void (^FVotVImportDoneBlock)(EVotVIOSImportResult Result, const FString&
 		{
 			@autoreleasepool
 			{
-				NSData* Chunk = nil;
-				@try
-				{
-					Chunk = [In readDataOfLength:(NSUInteger)GVotVCopyChunk];
-				}
-				@catch (NSException*)
-				{
-					Chunk = nil;
-				}
+				NSError* ReadErr = nil;
+				NSData* Chunk = [In readDataUpToLength:(NSUInteger)GVotVCopyChunk error:&ReadErr];
 				if (Chunk == nil || Chunk.length == 0)
 				{
 					bOk = false;
