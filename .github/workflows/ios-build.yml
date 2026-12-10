@@ -387,20 +387,46 @@ jobs:
       # public repo's Actions cache or artifacts. Turn off with repo variable VOTV_CCACHE=off.
       - name: "Compiler cache: restore (private engine fork)"
         if: runner.environment == 'github-hosted' && env.HAS_UE_SOURCE_TOKEN == 'true' && vars.VOTV_CCACHE != 'off'
+        # A stuck install or download must never hold the build: past the limit the step is dropped and the compile runs uncached.
+        timeout-minutes: 20
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
         run: |
           set -euo pipefail
-          brew install ccache > /dev/null 2>&1 || brew install ccache
-          dir="$RUNNER_TEMP/ccache"
-          mkdir -p "$dir" "$RUNNER_TEMP/ccache-dl"
-          if gh release download votv-ccache -R "$UE_REPO" -p 'ccache.tar.part*' -D "$RUNNER_TEMP/ccache-dl" 2> "$RUNNER_TEMP/ccache-dl.err"; then
-            cat "$RUNNER_TEMP"/ccache-dl/ccache.tar.part* | tar -xf - -C "$dir" && echo "Compiler cache restored: $(du -sh "$dir" | cut -f1)" \
-              || { echo "::warning::Compiler cache archive is broken; starting empty."; rm -rf "$dir"; mkdir -p "$dir"; }
-          else
-            echo "No compiler cache yet ($(head -c 200 "$RUNNER_TEMP/ccache-dl.err")); this run fills it."
+          lim() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$s" "$@"; }
+          t0=$SECONDS
+          if ! command -v ccache > /dev/null; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
+              lim 300 brew install ccache > /dev/null 2>&1 \
+              || { echo "::warning::ccache install failed or timed out; building without the compiler cache."; exit 0; }
           fi
-          rm -rf "$RUNNER_TEMP/ccache-dl"
+          echo "$(ccache --version | head -1): ready after $((SECONDS - t0)) s"
+          dir="$RUNNER_TEMP/ccache"; dl="$RUNNER_TEMP/ccache-dl"
+          mkdir -p "$dir" "$dl"
+          assets=$(lim 60 gh api "repos/$UE_REPO/releases/tags/votv-ccache" --jq '.assets[] | "\(.id) \(.name) \(.size)"' 2> /dev/null || true)
+          if [ -z "$assets" ]; then
+            echo "No compiler cache yet; this run fills it."
+          else
+            t1=$SECONDS; pids=()
+            while read -r id name size; do
+              # Parts download in parallel; a part that stalls (< 1 MB/s for a minute) or runs past 12 minutes fails.
+              ( lim 720 curl -fsSL --retry 3 --retry-delay 5 --speed-limit 1048576 --speed-time 60 \
+                  -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+                  -o "$dl/$name" "https://api.github.com/repos/$UE_REPO/releases/assets/$id" \
+                && [ "$(stat -f%z "$dl/$name")" = "$size" ] ) &
+              pids+=($!)
+            done <<< "$assets"
+            ok=1; for p in "${pids[@]}"; do wait "$p" || ok=0; done
+            echo "Download: $((SECONDS - t1)) s, $(du -sh "$dl" | cut -f1)"
+            if [ "$ok" = 1 ] && cat "$dl"/ccache.tar.part* | tar -xf - -C "$dir"; then
+              echo "Compiler cache restored: $(du -sh "$dir" | cut -f1) in $((SECONDS - t0)) s"
+            else
+              echo "::warning::Compiler cache download or unpack failed; this run starts with an empty cache."
+              rm -rf "$dir"; mkdir -p "$dir"
+            fi
+          fi
+          rm -rf "$dl"
           cat > "$dir/ccache.conf" <<'CONF'
           max_size = 14G
           compression_level = 1
@@ -411,10 +437,10 @@ jobs:
           sloppiness = pch_defines,time_macros,include_file_mtime,include_file_ctime,modules,clang_index_store,ivfsoverlay
           CONF
           sed -i '' 's/^ *//' "$dir/ccache.conf"
-          echo "CCACHE_DIR=$dir" >> "$GITHUB_ENV"
-          echo "VOTV_CCACHE=1" >> "$GITHUB_ENV"
           CCACHE_DIR="$dir" ccache -z > /dev/null
           CCACHE_DIR="$dir" ccache -s | head -20 || true
+          echo "CCACHE_DIR=$dir" >> "$GITHUB_ENV"
+          echo "VOTV_CCACHE=1" >> "$GITHUB_ENV"
 
       - name: Compile iOS target (no deploy, no signing)
         env:
@@ -431,6 +457,8 @@ jobs:
 
       - name: "Compiler cache: save (private engine fork)"
         if: ${{ !cancelled() && env.VOTV_CCACHE == '1' }}
+        timeout-minutes: 20
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
         run: |
@@ -453,10 +481,13 @@ jobs:
             gh release create votv-ccache -R "$UE_REPO" --target "$UE_BRANCH" --prerelease \
               --title "VotV iOS compiler cache" --notes "ccache of the iOS build (compiled engine code). Private; written by the votv-ios-port workflow." > /dev/null
           fi
-          for a in $(gh release view votv-ccache -R "$UE_REPO" --json assets --jq '.assets[].name'); do
-            gh release delete-asset votv-ccache "$a" -R "$UE_REPO" -y > /dev/null
-          done
+          t1=$SECONDS
           gh release upload votv-ccache "$out"/ccache.tar.part* -R "$UE_REPO" --clobber
+          echo "Upload: $((SECONDS - t1)) s"
+          # Parts left over from a bigger earlier cache would corrupt the next restore.
+          for a in $(gh release view votv-ccache -R "$UE_REPO" --json assets --jq '.assets[].name'); do
+            [ -f "$out/$a" ] || gh release delete-asset votv-ccache "$a" -R "$UE_REPO" -y > /dev/null
+          done
           rm -rf "$out"
           echo "Compiler cache saved."
 
