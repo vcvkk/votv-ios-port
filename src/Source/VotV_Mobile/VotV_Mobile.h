@@ -32,6 +32,17 @@ namespace VotVMobileInputGuard
 	void SetCoopPauseMenuCloseFn(bool (*TryCloseFn)());
 	bool TryCloseCoopPauseMenu();
 
+	/** Register an optional query for whether a coop session is running (VotV_Coop). */
+	void SetCoopSessionRunningFn(bool (*IsRunningFn)());
+	bool IsCoopSessionRunning();
+
+	/** Register an optional callback that opens the coop chat; returns true if it opened. */
+	void SetCoopChatOpenFn(bool (*TryOpenFn)());
+	bool TryOpenCoopChat();
+
+	/** Current performance overlay mode from the mobile graphics settings (0 off). */
+	int32 GetPerfOverlayMode();
+
 	/** Query whether the native Settings screen or HUD Layout Editor is currently open (to avoid HUD badge overlaps). */
 	bool IsSettingsOrLayoutUiOpen();
 }
