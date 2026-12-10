@@ -342,6 +342,8 @@ jobs:
       # toolchain's clang so every compile also gets -Wno-* for them. Nothing in Epic's source is edited here.
       # -ftrivial-auto-var-init=zero: 4.27 reads some never-initialized stack members that old clang happened
       # to leave zeroed (UnrealHeaderTool crashed in FMacPlatformGPUManager on a VM runner without that).
+      # -fno-caret-diagnostics: errors name file, line and message but don't quote source lines, so no engine
+      # source (Epic EULA, private fork) shows up in this public repo's logs.
       - name: Clang wrapper for UE 4.27 on newer Xcode (hosted runners only)
         if: runner.environment == 'github-hosted'
         run: |
@@ -352,7 +354,7 @@ jobs:
             sudo tee "$bin/clang" > /dev/null <<'SH'
           #!/bin/bash
           exec -a "$0" "$(dirname "$0")/clang-ue-real" "$@" \
-            -ftrivial-auto-var-init=zero -ferror-limit=0 \
+            -ftrivial-auto-var-init=zero -ferror-limit=0 -fno-caret-diagnostics \
             -Wno-unknown-warning-option -Wno-unused-command-line-argument \
             -Wno-unused-function -Wno-unused-const-variable -Wno-unused-private-field -Wno-unused-lambda-capture \
             -Wno-deprecated-builtins -Wno-bitwise-instead-of-logical -Wno-unused-but-set-variable \
