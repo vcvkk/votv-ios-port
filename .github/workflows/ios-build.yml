@@ -115,6 +115,9 @@ jobs:
           if out=$(git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote https://github.com/EpicGames/UnrealEngine.git "refs/tags/$UE_TAG" 2>&1); then
             if [ -n "$out" ]; then
               echo "::notice::Access OK: tag $UE_TAG found in EpicGames/UnrealEngine."
+              # Commit ids only (no source): lets a private fork of the engine get the same commit as a branch.
+              git -c http.extraheader="AUTHORIZATION: basic $auth" ls-remote https://github.com/EpicGames/UnrealEngine.git \
+                "refs/tags/$UE_TAG" "refs/tags/$UE_TAG^{}" refs/heads/4.27
             else
               echo "::error::Access OK, but tag $UE_TAG was not found."
               exit 1
