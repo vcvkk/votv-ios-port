@@ -73,6 +73,54 @@ std::vector<uint8_t> shader_code(const std::vector<uint8_t>& data, const ShaderA
 // SPIR-V module inside a Vulkan shader blob, as words. Empty when there is none.
 std::vector<uint32_t> find_spirv(const std::vector<uint8_t>& code);
 
+// Header that UE 4.27's Vulkan shader compiler writes in front of the SPIR-V (FVulkanShaderHeader).
+// Layout worked out from the bytes of shader archives, not from engine source; field names follow what
+// each value does. It ties every SPIR-V descriptor binding to the engine-side index the RHI binds it by.
+struct VkSpirvInfo {
+    uint32_t descriptor_set_word = ~0u;  // word index (from the SPIR-V start) of the DescriptorSet operand
+    uint32_t binding_word = ~0u;         // word index of the Binding operand; ~0u: not bound in SPIR-V
+    bool bound() const { return binding_word != ~0u; }
+};
+struct VkUBResource {
+    uint16_t source_ub_resource_index;  // member index inside the uniform buffer struct
+    uint16_t original_binding_index;    // engine SRV/sampler index
+    uint16_t global_index;              // index into VkShaderHeader::globals
+    uint8_t ub_base_type;               // EUniformBufferBaseType of the member
+};
+struct VkUniformBuffer {
+    uint32_t layout_hash;
+    uint8_t constant_data_binding_index;
+    uint8_t flags[2];
+    std::vector<VkUBResource> resources;
+    VkSpirvInfo spirv;
+};
+struct VkGlobal {
+    uint16_t original_binding_index;          // engine BaseIndex of the parameter
+    uint16_t combined_sampler_alias = 0xffff; // 0xffff: none
+    uint16_t type_index;                      // into global_descriptor_types
+    uint8_t immutable_sampler;
+    VkSpirvInfo spirv;
+};
+struct VkPackedUB {
+    uint32_t size_bytes;
+    uint8_t info[3];
+    VkSpirvInfo spirv;
+};
+struct VkShaderHeader {
+    std::vector<VkUniformBuffer> uniform_buffers;
+    std::vector<VkGlobal> globals;
+    std::vector<uint8_t> global_descriptor_types;
+    std::vector<uint32_t> packed_globals;
+    std::vector<VkPackedUB> packed_ubs;
+    uint32_t in_out_mask = 0;
+    bool has_real_ubs = false;
+    uint32_t spirv_crc = 0;
+    size_t spirv_offset = 0;  // byte offset of the SPIR-V magic inside the shader code
+};
+// Parses the header at the start of `code`. Throws std::runtime_error when the bytes do not end right
+// at the SPIR-V magic, so a layout change shows up as an error instead of wrong bindings.
+VkShaderHeader parse_vulkan_header(const std::vector<uint8_t>& code);
+
 struct Resource {
     uint32_t id;
     std::string name;

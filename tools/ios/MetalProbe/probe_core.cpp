@@ -281,6 +281,87 @@ std::vector<uint32_t> find_spirv(const std::vector<uint8_t>& code) {
 
 namespace {
 
+struct ByteReader {
+    const std::vector<uint8_t>& b;
+    size_t p = 0;
+    void need(size_t n) const {
+        if (p + n > b.size()) throw std::runtime_error("Vulkan shader header: truncated");
+    }
+    uint8_t u8() { need(1); return b[p++]; }
+    uint16_t u16() { need(2); uint16_t v = uint16_t(b[p] | (b[p + 1] << 8)); p += 2; return v; }
+    uint32_t u32() {
+        need(4);
+        uint32_t v = uint32_t(b[p]) | uint32_t(b[p + 1]) << 8 | uint32_t(b[p + 2]) << 16 | uint32_t(b[p + 3]) << 24;
+        p += 4;
+        return v;
+    }
+    uint32_t count() {
+        uint32_t n = u32();
+        if (n > 4096) throw std::runtime_error("Vulkan shader header: implausible array size");
+        return n;
+    }
+    VkSpirvInfo spirv() { VkSpirvInfo s; s.descriptor_set_word = u32(); s.binding_word = u32(); return s; }
+};
+
+}  // namespace
+
+VkShaderHeader parse_vulkan_header(const std::vector<uint8_t>& code) {
+    ByteReader r{code};
+    VkShaderHeader h;
+    h.uniform_buffers.resize(r.count());
+    for (auto& ub : h.uniform_buffers) {
+        ub.layout_hash = r.u32();
+        ub.constant_data_binding_index = r.u8();
+        ub.flags[0] = r.u8();
+        ub.flags[1] = r.u8();
+        ub.resources.resize(r.count());
+        for (auto& e : ub.resources) {
+            e.source_ub_resource_index = r.u16();
+            e.original_binding_index = r.u16();
+            e.global_index = r.u16();
+            e.ub_base_type = r.u8();
+        }
+    }
+    h.globals.resize(r.count());
+    for (auto& g : h.globals) {
+        g.original_binding_index = r.u16();
+        g.combined_sampler_alias = r.u16();
+        g.type_index = r.u16();
+        g.immutable_sampler = r.u8();
+    }
+    h.global_descriptor_types.resize(r.count());
+    for (auto& t : h.global_descriptor_types) t = r.u8();
+    h.packed_globals.resize(r.count());
+    for (auto& v : h.packed_globals) v = r.u32();
+    h.packed_ubs.resize(r.count());
+    for (auto& pk : h.packed_ubs) {
+        pk.size_bytes = r.u32();
+        for (auto& x : pk.info) x = r.u8();
+        pk.spirv = r.spirv();
+    }
+    for (int i = 0; i < 3; i++) {  // arrays that are empty in every 4.27 shader seen so far
+        if (r.count() != 0) throw std::runtime_error("Vulkan shader header: unexpected non-empty array");
+    }
+    h.in_out_mask = r.u32();
+    h.has_real_ubs = r.u32() != 0;
+    r.need(20);
+    r.p += 20;  // source hash
+    h.spirv_crc = r.u32();
+    if (r.count() != h.uniform_buffers.size()) throw std::runtime_error("Vulkan shader header: UB count mismatch");
+    for (auto& ub : h.uniform_buffers) ub.spirv = r.spirv();
+    if (r.count() != h.globals.size()) throw std::runtime_error("Vulkan shader header: global count mismatch");
+    for (auto& g : h.globals) g.spirv = r.spirv();
+    r.u32();
+    r.u32();
+    if (r.p + 4 > code.size() ||
+        (code[r.p] | code[r.p + 1] << 8 | code[r.p + 2] << 16 | uint32_t(code[r.p + 3]) << 24) != kSpirvMagic)
+        throw std::runtime_error("Vulkan shader header: SPIR-V does not follow the header");
+    h.spirv_offset = r.p;
+    return h;
+}
+
+namespace {
+
 enum : uint32_t {
     OpName = 5, OpEntryPoint = 15, OpTypeImage = 25, OpTypeSampler = 26, OpTypeSampledImage = 27,
     OpTypeArray = 28, OpTypeRuntimeArray = 29, OpTypeStruct = 30, OpTypePointer = 32, OpVariable = 59,

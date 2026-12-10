@@ -77,11 +77,29 @@ int main(int argc, char** argv) {
             if (!out.empty()) mkdir((out + "/" + sub).c_str(), 0755);
             std::map<std::string, int> ok, fail, ab;
             std::map<std::string, int> errors;
+            int hdr_ok = 0, hdr_fail = 0, hdr_bad_binding = 0;
             for (size_t i = 0; i < a.shaders.size(); i++) {
                 std::string st = votv::stage_name(votv::stage_of(a.shaders[i].frequency));
                 auto code = votv::shader_code(data, a, i);
                 auto spv = code.empty() ? std::vector<uint32_t>() : votv::find_spirv(code);
                 if (spv.empty()) { fail[st]++; errors["no SPIR-V or bad compression"]++; continue; }
+                try {
+                    auto h = votv::parse_vulkan_header(code);
+                    // Every bound SPIR-V info must point at the operand of OpDecorate <id> Binding.
+                    auto check = [&](const votv::VkSpirvInfo& s) {
+                        if (!s.bound()) return;
+                        if (s.binding_word < 3 || s.binding_word >= spv.size() || (spv[s.binding_word - 3] & 0xffff) != 71 ||
+                            spv[s.binding_word - 1] != 33)
+                            hdr_bad_binding++;
+                    };
+                    for (auto& ub : h.uniform_buffers) check(ub.spirv);
+                    for (auto& g : h.globals) check(g.spirv);
+                    for (auto& pk : h.packed_ubs) check(pk.spirv);
+                    hdr_ok++;
+                } catch (const std::exception& e) {
+                    hdr_fail++;
+                    errors[std::string("header: ") + e.what()]++;
+                }
                 auto r = votv::spirv_to_msl(std::move(spv));
                 if (!r.ok) { fail[st]++; errors[r.error.substr(0, 100)]++; continue; }
                 ok[st]++;
@@ -93,6 +111,8 @@ int main(int argc, char** argv) {
                 }
             }
             std::printf("%s: %zu shaders in %zu shader maps\n", sub.c_str(), a.shaders.size(), a.shader_map_count);
+            std::printf("  Vulkan headers parsed %d, failed %d, bindings not on a Binding decoration %d\n", hdr_ok, hdr_fail,
+                        hdr_bad_binding);
             for (auto& kv : ok) std::printf("  %s ok %d\n", kv.first.c_str(), kv.second);
             for (auto& kv : ab) std::printf("  %s with argument buffers %d\n", kv.first.c_str(), kv.second);
             for (auto& kv : fail) std::printf("  %s failed %d\n", kv.first.c_str(), kv.second);
