@@ -86,6 +86,8 @@
 | `UE_ROOT` | variable | путь к UE 4.27 на self-hosted раннере |
 | `UE_SOURCE_TOKEN` | secret | токен GitHub (classic PAT, scope `repo`) аккаунта с доступом к EpicGames/UnrealEngine. Сборка сама клонирует тег 4.27, запускает `Setup.sh` и `GenerateProjectFiles.sh`. Исходники остаются только во временной папке раннера |
 | `UE_SOURCE_TAG` | variable | необязательно: тег движка, по умолчанию `4.27.2-release` |
+| `UE_SOURCE_REPO` | variable | необязательно: откуда клонировать движок, по умолчанию `vcvkk/UnrealEngine` (приватный форк порта). Для чистого 4.27: `EpicGames/UnrealEngine` |
+| `UE_SOURCE_BRANCH` | variable | необязательно: ветка или тег в этом репозитории, по умолчанию `votv-ios-4.27` (4.27.2 + правки порта для iOS). Для чистого 4.27: `4.27.2-release` |
 | `UE427_ENGINE_ARCHIVE_URL` | secret | вместо `UE_ROOT`: приватная временная ссылка на архив твоей сборки движка |
 | `VOTV_PLUGINS_ARCHIVE_URL` | secret | приватная ссылка на архив сторонних плагинов (папки плагинов в корне) |
 | `IOS_CERT_P12_BASE64` | secret | base64 сертификата с ключом (.p12) |

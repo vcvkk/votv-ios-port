@@ -140,6 +140,8 @@ jobs:
       HAS_ENGINE_URL: ${{ secrets.UE427_ENGINE_ARCHIVE_URL != '' }}
       HAS_UE_SOURCE_TOKEN: ${{ secrets.UE_SOURCE_TOKEN != '' }}
       UE_TAG: ${{ vars.UE_SOURCE_TAG || '4.27.2-release' }}
+      UE_REPO: ${{ vars.UE_SOURCE_REPO || 'vcvkk/UnrealEngine' }}
+      UE_BRANCH: ${{ vars.UE_SOURCE_BRANCH || 'votv-ios-4.27' }}
       HAS_PLUGINS_URL: ${{ secrets.VOTV_PLUGINS_ARCHIVE_URL != '' }}
       HAS_SIGNING: ${{ secrets.IOS_CERT_P12_BASE64 != '' && secrets.IOS_PROVISION_PROFILE_BASE64 != '' }}
     steps:
@@ -165,9 +167,13 @@ jobs:
           dest="$RUNNER_TEMP/UE_4.27"
           auth=$(printf 'x-access-token:%s' "$UE_TOKEN" | base64 | tr -d '\n')
           echo "::add-mask::$auth"
-          echo "Cloning EpicGames/UnrealEngine tag $UE_TAG (shallow)."
-          git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet --depth 1 --branch "$UE_TAG" \
-            https://github.com/EpicGames/UnrealEngine.git "$dest"
+          # The engine comes from the port's private fork (UE_SOURCE_REPO, branch UE_SOURCE_BRANCH): 4.27.2 plus the
+          # iOS changes the port needs (shader-map relayout, Metal running the cooked Vulkan SM5 shaders). Set the
+          # repo variable UE_SOURCE_REPO=EpicGames/UnrealEngine and UE_SOURCE_BRANCH=<tag> to build stock 4.27.
+          echo "Cloning $UE_REPO branch $UE_BRANCH (shallow)."
+          git -c http.extraheader="AUTHORIZATION: basic $auth" clone --quiet --depth 1 --branch "$UE_BRANCH" \
+            "https://github.com/$UE_REPO.git" "$dest"
+          echo "Engine commit: $(git -C "$dest" rev-parse --short HEAD)"
           # Since 2024 the CDN refuses the dependency packs listed in the tag's own Commit.gitdeps.xml (403).
           # Epic attaches a fixed Commit.gitdeps.xml to the GitHub release of each tag; use it when present.
           api="https://api.github.com/repos/EpicGames/UnrealEngine"
