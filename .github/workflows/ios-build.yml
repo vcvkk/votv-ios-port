@@ -354,8 +354,8 @@ jobs:
             sudo mv "$bin/clang" "$bin/clang-ue-real"
             sudo tee "$bin/clang" > /dev/null <<'SH'
           #!/bin/bash
-          exec -a "$0" "$(dirname "$0")/clang-ue-real" "$@" \
-            -ftrivial-auto-var-init=zero -ferror-limit=0 -fno-caret-diagnostics \
+          real="$(dirname "$0")/clang-ue-real"
+          flags=(-ftrivial-auto-var-init=zero -ferror-limit=0 -fno-caret-diagnostics -Xclang -fno-pch-timestamp \
             -Wno-unknown-warning-option -Wno-unused-command-line-argument \
             -Wno-unused-function -Wno-unused-const-variable -Wno-unused-private-field -Wno-unused-lambda-capture \
             -Wno-deprecated-builtins -Wno-bitwise-instead-of-logical -Wno-unused-but-set-variable \
@@ -368,11 +368,53 @@ jobs:
             -Wno-c++11-narrowing-const-reference -Wno-nontrivial-memaccess -Wno-nan-infinity-disabled \
             -Wno-dangling -Wno-incompatible-function-pointer-types -Wno-int-conversion \
             -Wno-deprecated-enum-enum-conversion -Wno-deprecated-anon-enum-enum-conversion \
-            -Wno-unused-private-field -Wno-unused-variable -Wno-unused-function
+            -Wno-unused-private-field -Wno-unused-variable -Wno-unused-function)
+          # Compiles (UBT passes -c inline, no response files) go through ccache when the compiler cache is on.
+          # ccache runs clang-ue-real by its own name, so clang++ keeps its C++ driver mode explicitly.
+          if [ -n "${VOTV_CCACHE:-}" ] && [[ " $* " == *" -c "* ]] && command -v ccache > /dev/null; then
+            mode=(); case "$(basename "$0")" in *clang++*) mode=(--driver-mode=g++) ;; esac
+            exec ccache "$real" "${mode[@]}" "$@" "${flags[@]}"
+          fi
+          exec -a "$0" "$real" "$@" "${flags[@]}"
           SH
             sudo chmod 755 "$bin/clang"
           fi
           "$bin/clang++" --version | head -1
+
+      # Compiler cache (ccache). The engine is rebuilt from scratch on every fresh runner (~100 min); with the
+      # objects of the last run most compiles become cache hits. The cache holds compiled Epic engine code, so
+      # it is kept only in the private engine fork (release "votv-ccache", UE_SOURCE_TOKEN), never in this
+      # public repo's Actions cache or artifacts. Turn off with repo variable VOTV_CCACHE=off.
+      - name: "Compiler cache: restore (private engine fork)"
+        if: runner.environment == 'github-hosted' && env.HAS_UE_SOURCE_TOKEN == 'true' && vars.VOTV_CCACHE != 'off'
+        env:
+          GH_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          brew install ccache > /dev/null 2>&1 || brew install ccache
+          dir="$RUNNER_TEMP/ccache"
+          mkdir -p "$dir" "$RUNNER_TEMP/ccache-dl"
+          if gh release download votv-ccache -R "$UE_REPO" -p 'ccache.tar.part*' -D "$RUNNER_TEMP/ccache-dl" 2> "$RUNNER_TEMP/ccache-dl.err"; then
+            cat "$RUNNER_TEMP"/ccache-dl/ccache.tar.part* | tar -xf - -C "$dir" && echo "Compiler cache restored: $(du -sh "$dir" | cut -f1)" \
+              || { echo "::warning::Compiler cache archive is broken; starting empty."; rm -rf "$dir"; mkdir -p "$dir"; }
+          else
+            echo "No compiler cache yet ($(head -c 200 "$RUNNER_TEMP/ccache-dl.err")); this run fills it."
+          fi
+          rm -rf "$RUNNER_TEMP/ccache-dl"
+          cat > "$dir/ccache.conf" <<'CONF'
+          max_size = 14G
+          compression_level = 1
+          base_dir = /Users/runner/work
+          hash_dir = false
+          compiler_check = %compiler% --version
+          compiler_type = clang
+          sloppiness = pch_defines,time_macros,include_file_mtime,include_file_ctime,modules,clang_index_store,ivfsoverlay
+          CONF
+          sed -i '' 's/^ *//' "$dir/ccache.conf"
+          echo "CCACHE_DIR=$dir" >> "$GITHUB_ENV"
+          echo "VOTV_CCACHE=1" >> "$GITHUB_ENV"
+          CCACHE_DIR="$dir" ccache -z > /dev/null
+          CCACHE_DIR="$dir" ccache -s | head -20 || true
 
       - name: Compile iOS target (no deploy, no signing)
         env:
@@ -386,6 +428,37 @@ jobs:
           else
             "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS "$CONFIG" -project="$PROJECT" -SkipDeploy -NoHotReload -WaitMutex 2>&1 | strip
           fi
+
+      - name: "Compiler cache: save (private engine fork)"
+        if: ${{ !cancelled() && env.VOTV_CCACHE == '1' }}
+        env:
+          GH_TOKEN: ${{ secrets.UE_SOURCE_TOKEN }}
+        run: |
+          set -euo pipefail
+          ccache -s || true
+          stats=$(ccache --print-stats 2>/dev/null || true)
+          misses=$(printf '%s\n' "$stats" | awk '$1 ~ /miss/ {n += $2} END {print n + 0}')
+          hits=$(printf '%s\n' "$stats" | awk '$1 ~ /hit/ {n += $2} END {print n + 0}')
+          echo "ccache: $hits hits, $misses misses (all counters)."
+          if [ "$misses" = "0" ] && [ "$hits" != "0" ]; then
+            echo "Every compile was a cache hit; the stored cache is already current."
+            exit 0
+          fi
+          ccache --evict-older-than 14d > /dev/null 2>&1 || true
+          out="$RUNNER_TEMP/ccache-up"
+          rm -rf "$out"; mkdir -p "$out"
+          tar -cf - -C "$CCACHE_DIR" . | split -b 1900m - "$out/ccache.tar.part"
+          ls -lh "$out"
+          if ! gh release view votv-ccache -R "$UE_REPO" > /dev/null 2>&1; then
+            gh release create votv-ccache -R "$UE_REPO" --target "$UE_BRANCH" --prerelease \
+              --title "VotV iOS compiler cache" --notes "ccache of the iOS build (compiled engine code). Private; written by the votv-ios-port workflow." > /dev/null
+          fi
+          for a in $(gh release view votv-ccache -R "$UE_REPO" --json assets --jq '.assets[].name'); do
+            gh release delete-asset votv-ccache "$a" -R "$UE_REPO" -y > /dev/null
+          done
+          gh release upload votv-ccache "$out"/ccache.tar.part* -R "$UE_REPO" --clobber
+          rm -rf "$out"
+          echo "Compiler cache saved."
 
       - name: UBT log tail (on failure)
         if: failure()

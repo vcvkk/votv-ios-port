@@ -137,9 +137,11 @@ typedef void (^FVotVImportDoneBlock)(EVotVIOSImportResult Result, const FString&
 
 - (void)copyPakFrom:(NSURL*)Source
 {
-	const FString DestDir = VotVIOS::GetImportedPakDir();
-	const FString DestPath = VotVIOS::GetInstalledGamePakPath();
-	const FString PartPath = DestPath + TEXT(".part");
+	// Absolute sandbox paths: this also runs before GEngineLoop.PreInit, where engine paths are not set up yet.
+	NSString* DestDir = VotVIOS::GetNativePakDir();
+	NSString* DestPath = VotVIOS::GetNativeGamePakPath();
+	NSString* PartPath = [DestPath stringByAppendingString:@".part"];
+	NSFileManager* Fm = [NSFileManager defaultManager];
 
 	const BOOL bScoped = [Source startAccessingSecurityScopedResource];
 	__block EVotVIOSImportResult Result = EVotVIOSImportResult::CopyFailed;
@@ -181,9 +183,10 @@ typedef void (^FVotVImportDoneBlock)(EVotVIOSImportResult Result, const FString&
 
 		// An existing pak of the same name is replaced at the end, so its bytes count as free space.
 		int64 Free = VotVIOS::GetFreeDiskBytes();
-		if (VotVIOS::HasInstalledGamePak())
+		NSDictionary* OldAttrs = [Fm attributesOfItemAtPath:DestPath error:nil];
+		if (OldAttrs)
 		{
-			Free += IFileManager::Get().FileSize(*DestPath);
+			Free += (int64)[OldAttrs fileSize];
 		}
 		if (Free >= 0 && Free < Size + GVotVSpaceMargin)
 		{
@@ -192,10 +195,10 @@ typedef void (^FVotVImportDoneBlock)(EVotVIOSImportResult Result, const FString&
 			return;
 		}
 
-		IFileManager::Get().MakeDirectory(*DestDir, true);
-		IFileManager::Get().Delete(*PartPath, false, true, true);
-		[[NSFileManager defaultManager] createFileAtPath:PartPath.GetNSString() contents:nil attributes:nil];
-		NSFileHandle* Out = [NSFileHandle fileHandleForWritingAtPath:PartPath.GetNSString()];
+		[Fm createDirectoryAtPath:DestDir withIntermediateDirectories:YES attributes:nil error:nil];
+		[Fm removeItemAtPath:PartPath error:nil];
+		[Fm createFileAtPath:PartPath contents:nil attributes:nil];
+		NSFileHandle* Out = [NSFileHandle fileHandleForWritingAtPath:PartPath];
 		if (Out == nil)
 		{
 			[In closeFile];
@@ -240,7 +243,7 @@ typedef void (^FVotVImportDoneBlock)(EVotVIOSImportResult Result, const FString&
 
 		if (!bOk || Copied != Size)
 		{
-			IFileManager::Get().Delete(*PartPath, false, true, true);
+			[Fm removeItemAtPath:PartPath error:nil];
 			Result = EVotVIOSImportResult::CopyFailed;
 			return;
 		}
@@ -252,20 +255,21 @@ typedef void (^FVotVImportDoneBlock)(EVotVIOSImportResult Result, const FString&
 		const TArray<FString> Accepted = VotVIOS::GetAcceptedPakSha256();
 		if (Accepted.Num() > 0 && !Accepted.Contains(Sha))
 		{
-			IFileManager::Get().Delete(*PartPath, false, true, true);
+			[Fm removeItemAtPath:PartPath error:nil];
 			Result = EVotVIOSImportResult::HashMismatch;
 			return;
 		}
 
-		if (!IFileManager::Get().Move(*DestPath, *PartPath, true, true))
+		[Fm removeItemAtPath:DestPath error:nil];
+		if (![Fm moveItemAtPath:PartPath toPath:DestPath error:nil])
 		{
-			IFileManager::Get().Delete(*PartPath, false, true, true);
+			[Fm removeItemAtPath:PartPath error:nil];
 			Result = EVotVIOSImportResult::CopyFailed;
 			return;
 		}
 
 		// Several GB of re-downloadable data must not go into the user's iCloud backup.
-		NSURL* DirUrl = [NSURL fileURLWithPath:DestDir.GetNSString() isDirectory:YES];
+		NSURL* DirUrl = [NSURL fileURLWithPath:DestDir isDirectory:YES];
 		[DirUrl setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
 		Result = EVotVIOSImportResult::Ok;
 	}];
@@ -282,7 +286,7 @@ typedef void (^FVotVImportDoneBlock)(EVotVIOSImportResult Result, const FString&
 	{
 		[App endBackgroundTask:BgTask];
 	}
-	[self finishWith:Result path:(Result == EVotVIOSImportResult::Ok ? DestPath : FString()) sha:Sha];
+	[self finishWith:Result path:(Result == EVotVIOSImportResult::Ok ? FString(DestPath) : FString()) sha:Sha];
 }
 
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)Controller
@@ -306,9 +310,39 @@ namespace VotVIOS
 		return FPaths::Combine(GetImportedPakDir(), GVotVGamePakName);
 	}
 
+	NSString* GetNativePakDir()
+	{
+		NSString* Library = [NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES) objectAtIndex:0];
+		return [Library stringByAppendingPathComponent:@"VotV/Saved/Paks"];
+	}
+
+	NSString* GetNativeGamePakPath()
+	{
+		return [GetNativePakDir() stringByAppendingPathComponent:FString(GVotVGamePakName).GetNSString()];
+	}
+
 	bool HasInstalledGamePak()
 	{
-		return IFileManager::Get().FileExists(*GetInstalledGamePakPath());
+		return [[NSFileManager defaultManager] fileExistsAtPath:GetNativeGamePakPath()];
+	}
+
+	UIViewController* GetTopViewController()
+	{
+		IOSAppDelegate* Delegate = [IOSAppDelegate GetDelegate];
+		UIViewController* Top = Delegate.Window.rootViewController;
+		if (Top == nil || Top.view.window == nil)
+		{
+			Top = Delegate.IOSController;
+		}
+		if (Top == nil || Top.view.window == nil)
+		{
+			return nil;
+		}
+		while (Top.presentedViewController != nil && !Top.presentedViewController.isBeingDismissed)
+		{
+			Top = Top.presentedViewController;
+		}
+		return Top;
 	}
 
 	int64 GetFreeDiskBytes()
@@ -360,10 +394,12 @@ namespace VotVIOS
 			Picker.delegate = GPickerDelegate;
 			Picker.allowsMultipleSelection = NO;
 
-			UIViewController* Top = [IOSAppDelegate GetDelegate].IOSController;
-			while (Top.presentedViewController != nil)
+			UIViewController* Top = GetTopViewController();
+			if (Top == nil)
 			{
-				Top = Top.presentedViewController;
+				NSLog(@"[VotV] No window to show the file picker on");
+				[GPickerDelegate documentPickerWasCancelled:Picker];
+				return;
 			}
 			[Top presentViewController:Picker animated:YES completion:nil];
 		});
