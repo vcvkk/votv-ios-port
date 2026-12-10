@@ -10,6 +10,14 @@
 
 #if PLATFORM_IOS
 
+#ifdef __OBJC__
+@class NSString;
+@class UIViewController;
+#else
+typedef struct objc_object NSString;
+typedef struct objc_object UIViewController;
+#endif
+
 enum class EVotVIOSImportResult : uint8
 {
 	Ok,
@@ -31,6 +39,18 @@ namespace VotVIOS
 {
 	/** Where imported paks go. Equals FPaths::ProjectSavedDir()/Paks, which the engine mounts at startup. */
 	FString GetImportedPakDir();
+
+	/**
+	 * The same folder as an absolute sandbox path, without engine APIs (safe before GEngineLoop.PreInit):
+	 * <app>/Library/VotV/Saved/Paks. FIOSPlatformFile reads ../../../VotV/Saved/... from Library/VotV/Saved/...
+	 */
+	NSString* GetNativePakDir();
+
+	/** Absolute path of the installed game pak (may not exist). */
+	NSString* GetNativeGamePakPath();
+
+	/** Top view controller of the app window, or nil while the window is not up yet. Main thread only. */
+	UIViewController* GetTopViewController();
 
 	/** Full path of the installed game pak (may not exist). */
 	FString GetInstalledGamePakPath();
@@ -62,6 +82,18 @@ namespace VotVIOS
 
 	/** Mounts the installed game pak at runtime (first run imports the pak after engine start). */
 	bool MountInstalledGamePak();
+
+	/**
+	 * Pre-engine gate (VotVIOSFirstRun.mm), run through GVotVIOSPreEngineInitHook on the game thread before
+	 * GEngineLoop.PreInit: the engine reads its config and content from the player's pak, so the pak must be
+	 * in place before PreInit. Copies the previous run's logs to Documents/Logs, adopts paks the player put in
+	 * the app folder with the Files app, and if there is still no game pak, shows the picker and waits.
+	 * Uses only Foundation/UIKit.
+	 */
+	void RunPreEngineGate();
+
+	/** Shown through GVotVIOSPreInitFailedHook when GEngineLoop.PreInit fails: copies the log, shows the error. */
+	void OnPreInitFailed(int32 ErrorLevel);
 
 	/**
 	 * First-run gate (VotVIOSFirstRun.mm). Called from FVotV_MobileModule::StartupModule on the game thread,
