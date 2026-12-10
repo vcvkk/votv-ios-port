@@ -396,10 +396,17 @@ jobs:
           set -euo pipefail
           lim() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$s" "$@"; }
           t0=$SECONDS
-          if ! command -v ccache > /dev/null; then
-            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 \
-              lim 300 brew install ccache > /dev/null 2>&1 \
-              || { echo "::warning::ccache install failed or timed out; building without the compiler cache."; exit 0; }
+          # Official universal macOS binary, pinned by SHA-256. (Homebrew on the Intel runner took over 10 minutes to install it.)
+          ver=4.14.4; sum=de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
+          bin="$RUNNER_TEMP/ccache-bin"; mkdir -p "$bin"
+          if lim 120 curl -fsSL --retry 3 -o "$RUNNER_TEMP/ccache.tgz" \
+               "https://github.com/ccache/ccache/releases/download/v$ver/ccache-$ver-darwin.tar.gz" \
+             && [ "$(shasum -a 256 "$RUNNER_TEMP/ccache.tgz" | cut -d' ' -f1)" = "$sum" ] \
+             && tar -xzf "$RUNNER_TEMP/ccache.tgz" -C "$bin" --strip-components 1 "ccache-$ver-darwin/ccache" \
+             && "$bin/ccache" --version > /dev/null; then
+            export PATH="$bin:$PATH"; echo "$bin" >> "$GITHUB_PATH"
+          else
+            echo "::warning::ccache download failed or did not match its checksum; building without the compiler cache."; exit 0
           fi
           echo "$(ccache --version | head -1): ready after $((SECONDS - t0)) s"
           dir="$RUNNER_TEMP/ccache"; dl="$RUNNER_TEMP/ccache-dl"
