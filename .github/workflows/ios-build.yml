@@ -144,6 +144,7 @@ jobs:
       UE_BRANCH: ${{ vars.UE_SOURCE_BRANCH || 'votv-ios-4.27' }}
       HAS_PLUGINS_URL: ${{ secrets.VOTV_PLUGINS_ARCHIVE_URL != '' }}
       HAS_SIGNING: ${{ secrets.IOS_CERT_P12_BASE64 != '' && secrets.IOS_PROVISION_PROFILE_BASE64 != '' }}
+      HAS_IPA_PASSWORD: ${{ secrets.IPA_ARCHIVE_PASSWORD != '' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -466,14 +467,65 @@ jobs:
             ${{ env.UE_ROOT }}/Engine/Programs/AutomationTool/Saved/Logs/**
             ${{ env.UE_ROOT }}/Engine/Programs/UnrealBuildTool/Log*.txt
 
-      - name: Upload .ipa
-        if: inputs.package && env.HAS_SIGNING == 'true'
+      # The app holds Epic's engine binary and the Android port's unlicensed code, and this repo is public, so an
+      # .ipa never leaves the runner in the clear: it goes up only inside a zip encrypted (AES-256) with the
+      # repo secret IPA_ARCHIVE_PASSWORD. Without that secret nothing is uploaded. The app has no game content
+      # (BYOA): the player imports their own pak on first run. Feather re-signs the unsigned .ipa on install.
+      # The compile step runs with -SkipDeploy, so its VotV.app has the executable and icons but no Info.plist.
+      # A second UBT run without -SkipDeploy finds everything up to date and only does the iOS deploy prep
+      # (UEDeployIOS.PrepForUATPackageOrDeploy: Info.plist and bundle resources; no signing, nothing cooked).
+      - name: App bundle for the .ipa (UBT deploy prep, no signing)
+        if: success() && (inputs.target || 'VotV') == 'VotV' && env.HAS_IPA_PASSWORD == 'true'
+        run: |
+          set -euo pipefail
+          strip() { grep -vE '^ *[0-9]* \| ' || true; }
+          "$UE_ROOT/Engine/Build/BatchFiles/Mac/Build.sh" VotV IOS "$CONFIG" -project="$PROJECT" -NoHotReload -WaitMutex 2>&1 | strip | tail -40
+          ls -la "$GITHUB_WORKSPACE/src/Binaries/IOS/Payload/VotV.app" | head -40
+
+      - name: Encrypted .ipa (secret IPA_ARCHIVE_PASSWORD)
+        if: success() && (inputs.target || 'VotV') == 'VotV' && env.HAS_IPA_PASSWORD == 'true'
+        env:
+          IPA_ARCHIVE_PASSWORD: ${{ secrets.IPA_ARCHIVE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ipa-out"; rm -rf "$out"; mkdir -p "$out"
+          signed="$(find "$RUNNER_TEMP/ios-archive" -name '*.ipa' 2>/dev/null | head -1 || true)"
+          if [ -n "$signed" ]; then
+            cp "$signed" "$out/VotV.ipa"
+          else
+            app="$GITHUB_WORKSPACE/src/Binaries/IOS/Payload/VotV.app"
+            [ -x "$app/VotV" ] || { echo "::error::No VotV.app from the compile step."; exit 1; }
+            [ -f "$app/Info.plist" ] || { echo "::error::VotV.app has no Info.plist (deploy prep step)."; exit 1; }
+            plutil -p "$app/Info.plist" | grep -E 'CFBundleIdentifier|CFBundleExecutable|MinimumOSVersion' || true
+            stage="$RUNNER_TEMP/ipa-stage"; rm -rf "$stage"; mkdir -p "$stage/Payload"
+            cp -R "$app" "$stage/Payload/"
+            # Unstaged UBT build: the engine reads its command line from ue4commandline.txt in the bundle.
+            cp scripts/ios/UE4CommandLine.txt "$stage/Payload/VotV.app/ue4commandline.txt"
+            ( cd "$stage" && zip -qry "$out/VotV.ipa" Payload )
+          fi
+          # BYOA: no game content may be inside.
+          if unzip -l "$out/VotV.ipa" | grep -iE '\.(pak|utoc|ucas|ushaderbytecode|uasset|umap|metallib)$'; then
+            echo "::error::Game content found in the .ipa. BYOA: not uploading it."; exit 1
+          fi
+          unzip -l "$out/VotV.ipa" | tail -1
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install sevenzip >/dev/null
+          ( cd "$out" && 7zz a -tzip -mem=AES256 -mx=1 "-p$IPA_ARCHIVE_PASSWORD" VotV-ipa-encrypted.zip VotV.ipa >/dev/null )
+          rm -f "$out/VotV.ipa"
+          ls -la "$out"
+
+      - name: Upload encrypted .ipa
+        if: success() && (inputs.target || 'VotV') == 'VotV' && env.HAS_IPA_PASSWORD == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: votv-ios-ipa
+          name: votv-ios-ipa-encrypted
           retention-days: 3
-          if-no-files-found: ignore
-          path: ${{ runner.temp }}/ios-archive/**/*.ipa
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ runner.temp }}/ipa-out/VotV-ipa-encrypted.zip
+
+      - name: No .ipa uploaded (secret IPA_ARCHIVE_PASSWORD not set)
+        if: success() && (inputs.target || 'VotV') == 'VotV' && env.HAS_IPA_PASSWORD != 'true'
+        run: echo "::notice::Add the repo secret IPA_ARCHIVE_PASSWORD to get an encrypted .ipa artifact (docs/ios/BUILD.md)."
 
       - name: Remove signing keychain
         if: always()
